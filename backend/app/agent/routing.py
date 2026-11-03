@@ -62,6 +62,22 @@ def select_tools(text: str, previous_tools: Iterable[str] = (), enabled: bool = 
     return [ToolSpec(t.name, t.description, t.parameters) for t in available if t.name in wanted]
 
 
+_NEEDS_DEPTH = re.compile(
+    r"\b(code|program|script|function|essay|explain (?:in detail|why|how)|in detail|detailed|"
+    r"step by step|derive|prove|analy[sz]e|summari[sz]e|write (?:a|an|me)|draft|debug|"
+    r"pros and cons|difference between|teach)\b",
+    re.IGNORECASE,
+)
+QUICK_MAX_CHARS = 140
+
+
+def is_quick(text: str) -> bool:
+    """Short, one-step questions that a small fast model handles well:
+    "weather in Vellore", "what time is it in Tokyo", "who is Sundar Pichai"."""
+    clean = " ".join(text.split())
+    return bool(clean) and len(clean) <= QUICK_MAX_CHARS and not needs_plan(clean) and not _NEEDS_DEPTH.search(clean)
+
+
 def needs_plan(text: str) -> bool:
     """True for requests that are clearly several tasks in one."""
     if _PLAN_HINTS.search(text):

@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"
     groq_reasoning_effort: str = ""  # optional: low | medium | high
+    # Optional small, fast Groq model (e.g. llama-3.1-8b-instant) for short one-step
+    # questions. Plans and longer requests keep the main model. Empty = off.
+    groq_fast_model: str = ""
 
     # Any other OpenAI-compatible server (OpenRouter, Ollama, LM Studio, ...).
     openai_compat_base_url: str = ""

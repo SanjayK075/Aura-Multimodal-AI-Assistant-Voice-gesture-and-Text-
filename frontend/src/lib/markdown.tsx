@@ -129,6 +129,27 @@ export function toSpeech(text: string): string {
     .trim();
 }
 
+/**
+ * While a reply is still streaming in, find the part after `from` that is safe to
+ * speak now: everything up to the last finished sentence or line, stopping before
+ * any code block that hasn't closed yet. Returns the raw text (pass it through
+ * toSpeech) and where the next call should start. Empty text means "wait for more".
+ */
+export function takeSpeakable(raw: string, from: number): { text: string; next: number } {
+  let region = raw.slice(from);
+  // Don't start reading a code block until it is complete.
+  const fences = [...region.matchAll(/```/g)];
+  if (fences.length % 2 === 1) region = region.slice(0, fences[fences.length - 1]!.index);
+  let end = -1;
+  // A sentence ends at . ! ? (maybe followed by a quote or bracket) and then whitespace,
+  // or at a line break. Decimals like 3.5 have no space after the dot, so they don't split.
+  for (const match of region.matchAll(/[.!?…]["')\]]*\s+|\n+/g)) end = match.index! + match[0].length;
+  if (end <= 0) return { text: "", next: from };
+  const piece = region.slice(0, end);
+  // A code fence that opened and closed inside this piece is fine; toSpeech replaces it.
+  return { text: piece, next: from + end };
+}
+
 /** Split text into sentence-sized pieces; long utterances get cut off by some browsers. */
 export function speechChunks(text: string, maxLength = 220): string[] {
   const sentences = text.match(/[^.!?]+[.!?]*\s*/g) ?? [text];

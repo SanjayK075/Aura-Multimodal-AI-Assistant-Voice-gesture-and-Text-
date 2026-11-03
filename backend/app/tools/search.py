@@ -7,7 +7,7 @@ import asyncio
 import re
 from html import unescape
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from .base import Tool, ToolContext, ToolError, ToolResult, clip, get_json, get_text, post_json
 from .news import parse_feed
@@ -16,6 +16,12 @@ TAVILY_URL = "https://api.tavily.com/search"
 DDG_URL = "https://api.duckduckgo.com/"
 NEWS_SEARCH_URL = "https://news.google.com/rss/search"
 WIKI_SEARCH_URL = "https://en.wikipedia.org/w/api.php"
+
+
+def _site(url: Any) -> str:
+    """"https://www.bbc.com/news/x" -> "bbc.com", so answers can say where a fact came from."""
+    host = urlparse(str(url or "")).netloc.lower()
+    return host.removeprefix("www.") or "Web"
 
 
 def _plain(text: Any) -> str:
@@ -43,7 +49,7 @@ async def _tavily(ctx: ToolContext, query: str, limit: int) -> tuple[str | None,
             "title": clip(r.get("title"), 160),
             "url": r.get("url"),
             "snippet": clip(r.get("content"), 320),
-            "source": "Web",
+            "source": _site(r.get("url")),
             "published": r.get("published_date"),
         }
         for r in reply.get("results") or []
@@ -127,26 +133,38 @@ async def _wikipedia(ctx: ToolContext, query: str) -> list[dict[str, Any]]:
     return out
 
 
+async def _free_search(ctx: ToolContext, query: str) -> tuple[str | None, list[dict[str, Any]]]:
+    """Three key-free sources at once; one failing doesn't sink the search."""
+    gathered = await asyncio.gather(
+        _duckduckgo(ctx, query), _news(ctx, query), _wikipedia(ctx, query), return_exceptions=True
+    )
+    if all(isinstance(g, BaseException) for g in gathered):
+        raise ToolError("None of the search sources could be reached.", retryable=True)
+    ddg, news, wiki = gathered
+    answer = ddg[0] if isinstance(ddg, tuple) else None
+    results: list[dict[str, Any]] = []
+    for part in (ddg[1] if isinstance(ddg, tuple) else [], wiki if isinstance(wiki, list) else [], news if isinstance(news, list) else []):
+        results.extend(part)
+    return answer, results
+
+
 async def _web_search(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     query, limit = args.get("query") or "", args["max_results"]
     if not query:
         raise ToolError("Nothing to search for. Give a search query.")
 
+    answer: str | None = None
+    results: list[dict[str, Any]] = []
+    engine = ""
     if ctx.settings.tavily_api_key:
-        answer, results = await _tavily(ctx, query, limit)
-        engine, source_url = "Tavily", "https://tavily.com/"
-    else:
-        # Three independent sources at once; one failing doesn't sink the search.
-        gathered = await asyncio.gather(
-            _duckduckgo(ctx, query), _news(ctx, query), _wikipedia(ctx, query), return_exceptions=True
-        )
-        ddg, news, wiki = gathered
-        answer = ddg[0] if isinstance(ddg, tuple) else None
-        results = []
-        for part in (ddg[1] if isinstance(ddg, tuple) else [], wiki if isinstance(wiki, list) else [], news if isinstance(news, list) else []):
-            results.extend(part)
-        if all(isinstance(g, BaseException) for g in gathered):
-            raise ToolError("None of the search sources could be reached.", retryable=True)
+        try:
+            answer, results = await _tavily(ctx, query, limit)
+            engine, source_url = "Tavily", "https://tavily.com/"
+        except ToolError:
+            # Monthly quota used up, key revoked, or Tavily down: the free sources still work.
+            answer, results = None, []
+    if not engine:
+        answer, results = await _free_search(ctx, query)
         engine, source_url = "DuckDuckGo, Google News, Wikipedia", "https://duckduckgo.com/"
 
     seen: set[str] = set()

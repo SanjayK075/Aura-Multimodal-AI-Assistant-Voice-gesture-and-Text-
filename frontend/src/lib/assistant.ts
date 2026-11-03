@@ -10,7 +10,7 @@ import type { AgentConfirm, AgentRun, AgentStep, PanelData } from "../store/type
 import { ApiError, api, streamChat } from "./api";
 import { currentPage, navigate, pageById, swipePage, type PageId } from "./router";
 import { globeControl } from "./globeControl";
-import { toSpeech } from "./markdown";
+import { takeSpeakable, toSpeech } from "./markdown";
 import { Recognizer, Speaker, speechSupport } from "./speech";
 import {
   isEcho,
@@ -131,6 +131,27 @@ export function speak(text: string): void {
   );
 }
 
+/**
+ * Start speaking a reply that is still arriving. Returns false when nothing should
+ * be spoken (muted, or no speech synthesis), so the caller can skip queueing.
+ */
+function startStreamingSpeech(): boolean {
+  const store = useStore.getState();
+  if (store.muted || !speechSupport.synthesis) return false;
+  store.setPhase("speaking");
+  speakingNow = true;
+  lastSpoken = "";
+  speaker.startStream(
+    { voiceURI: store.settings.voiceURI, rate: store.settings.speechRate, lang: store.settings.speechLang },
+    () => {
+      endSpeech();
+      recognizer.resume();
+      if (useStore.getState().phase === "speaking") useStore.getState().setPhase("idle");
+    },
+  );
+  return true;
+}
+
 function fail(message: string): void {
   const store = useStore.getState();
   store.toast(message, "error");
@@ -177,6 +198,29 @@ export async function ask(question: string): Promise<void> {
   const turnPanels: string[] = [];
   let finished = false;
   let frame: number | null = null;
+  // Speech starts at the first finished sentence instead of waiting for the whole reply.
+  let spokenUpTo = 0; // how much of `answer` has been queued for speech
+  let voiceOn = false; // a streaming speech session is open for this turn
+  const speakAhead = (final: boolean) => {
+    let piece: string;
+    if (final) {
+      piece = answer.slice(spokenUpTo);
+      spokenUpTo = answer.length;
+    } else {
+      const found = takeSpeakable(answer, spokenUpTo);
+      if (!found.text) return;
+      piece = found.text;
+      spokenUpTo = found.next;
+    }
+    const spoken = toSpeech(piece);
+    if (spoken && !voiceOn && !useStore.getState().muted) voiceOn = startStreamingSpeech();
+    if (voiceOn && spoken) {
+      if (useStore.getState().phase !== "speaking") useStore.getState().setPhase("speaking");
+      speaker.pushStream(spoken);
+      lastSpoken = `${lastSpoken} ${spoken}`.trim();
+    }
+    if (final && voiceOn) speaker.endStream();
+  };
 
   /** Put the reply text on screen: beside the data if a tool ran, else in its own panel. */
   const render = (streaming: boolean) => {
@@ -245,7 +289,10 @@ export async function ask(question: string): Promise<void> {
       }
       case "confirm":
         s.setConfirmation(data as unknown as AgentConfirm);
-        if (useStore.getState().settings.voiceMode === "handsfree") speak(String(data.prompt ?? "Shall I go ahead?"));
+        if (useStore.getState().settings.voiceMode === "handsfree") {
+          voiceOn = false; // the question replaces any streaming speech; the answer starts a new session
+          speak(String(data.prompt ?? "Shall I go ahead?"));
+        }
         break;
       case "status":
         if (data.state === "tool") s.setPhase("tool", String(data.label ?? "Working"));
@@ -253,7 +300,10 @@ export async function ask(question: string): Promise<void> {
         else s.setPhase("thinking");
         break;
       case "reset":
+        // A short preface ("Let me check...") may already be playing; let it finish,
+        // and speak the real answer after it.
         answer = "";
+        spokenUpTo = 0;
         if (answerPanelId) {
           s.closePanel(answerPanelId);
           turnPanels.splice(turnPanels.indexOf(answerPanelId), 1);
@@ -278,6 +328,7 @@ export async function ask(question: string): Promise<void> {
       case "delta":
         answer += String(data.text ?? "");
         schedule();
+        speakAhead(false);
         break;
       case "done":
         finished = true;
@@ -286,17 +337,24 @@ export async function ask(question: string): Promise<void> {
           ...run, status: "done", answer: String(data.text ?? ""), panels: runPanels,
           timings: (data.timings as AgentRun["timings"]) ?? null, latencyMs: Number(data.latency_ms ?? 0),
         }));
-        answer = String(data.text ?? answer);
+        {
+          const final = String(data.text ?? answer);
+          // Normally the final text is what streamed. If it differs, speak only what is new.
+          if (!final.startsWith(answer.slice(0, spokenUpTo))) spokenUpTo = Math.min(spokenUpTo, final.length);
+          answer = final;
+        }
         if (frame !== null) window.cancelAnimationFrame(frame);
         render(false);
         settle();
         s.setFollowups((data.followups as string[] | undefined) ?? []);
         s.setBusy(false);
         s.touchServer();
-        speak(answer);
+        if (voiceOn) speakAhead(true);
+        else speak(answer);
         break;
       case "error":
         finished = true;
+        if (voiceOn) speaker.endStream();
         settle();
         s.setConfirmation(null);
         patchAgent((run) => ({ ...run, status: "error", error: String(data.message ?? "") }));

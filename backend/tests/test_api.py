@@ -265,3 +265,21 @@ def test_database_survives_on_disk(tmp_path):
     assert stored["messages"][0]["created_at"].endswith("+00:00")
     assert reopened.ensure_conversation("client-1", conversation_id, "x") == conversation_id
     reopened.close()
+
+
+class Named:
+    """Answers with its own name, so a test can see which model replied."""
+
+    def __init__(self, name):
+        self.name, self.model = name, f"{name}-1"
+
+    async def stream(self, system, messages, tools, context=None, tool_choice=None):
+        yield TextDelta(self.name)
+        yield TurnEnd(ChatMessage("assistant", text=self.name))
+
+
+def test_quick_questions_use_the_fast_model_and_longer_ones_do_not():
+    with TestClient(create_app(make_settings(), provider=Named("main"))) as client:
+        client.app.state.fast_provider = Named("fast")
+        assert last(ask(client, "who is Alan Turing?"), "done")["text"] == "fast"
+        assert last(ask(client, "write a python function that reverses a list"), "done")["text"] == "main"

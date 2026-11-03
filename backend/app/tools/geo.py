@@ -2,12 +2,26 @@
 from __future__ import annotations
 
 import math
+import weakref
 from typing import Any
 
-from .base import ToolContext, ToolError, get_json
+from .base import ToolContext, ToolError, TTLCache, get_json
 
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 EARTH_RADIUS_KM = 6371.0
+# Places don't move, so a lookup is good for a long time. Saves a network call on
+# every weather, air-quality and satellite question about a city asked before.
+PLACE_TTL_SECONDS = 30 * 24 * 3600
+# One cache per HTTP client: the app shares a single client, so it shares one cache;
+# tests that each build their own client never see each other's lookups.
+_place_caches: "weakref.WeakKeyDictionary[Any, TTLCache]" = weakref.WeakKeyDictionary()
+
+
+def _place_cache(ctx: ToolContext) -> TTLCache:
+    cache = _place_caches.get(ctx.http)
+    if cache is None:
+        cache = _place_caches[ctx.http] = TTLCache(max_entries=1024)
+    return cache
 
 
 def pick_place(results: list[dict[str, Any]], hint: str) -> dict[str, Any] | None:
@@ -37,6 +51,11 @@ async def search_places(ctx: ToolContext, query: str, count: int = 5) -> list[di
     name, _, hint = query.partition(",")
     if not name.strip():
         return []
+    key = f"{' '.join(query.lower().split())}|{count}"
+    cache = _place_cache(ctx)
+    cached = cache.get(key)
+    if cached is not None:
+        return [dict(place) for place in cached]
     found = await get_json(
         ctx,
         GEOCODE_URL,
@@ -46,7 +65,10 @@ async def search_places(ctx: ToolContext, query: str, count: int = 5) -> list[di
     results = found.get("results") or []
     best = pick_place(results, hint)
     ordered = ([best] if best else []) + [r for r in results if r is not best]
-    return [describe_place(r, name.strip()) for r in ordered]
+    places = [describe_place(r, name.strip()) for r in ordered]
+    if places:  # an empty answer may be a typo the person will fix; don't remember it
+        cache.set(key, places, PLACE_TTL_SECONDS)
+    return [dict(place) for place in places]
 
 
 async def geocode(ctx: ToolContext, query: str) -> dict[str, Any]:

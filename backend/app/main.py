@@ -36,10 +36,10 @@ from . import tools as tool_registry
 from .agent import build_system_prompt, run_agent
 from .agent.confirm import Confirmations
 from .agent.planner import PlanningError, run_planned
-from .agent.routing import needs_plan, select_tools
+from .agent.routing import is_quick, needs_plan, select_tools
 from .config import Settings, get_settings
 from .db import Database
-from .llm import build_provider
+from .llm import build_fast_provider, build_provider
 from .llm.base import ChatMessage, LLMError, LLMProvider
 from .ratelimit import RateLimiter
 from .schemas import ChatRequest, ConfirmRequest, MemoryIn
@@ -108,20 +108,25 @@ def create_app(
             owned.append(http)
 
         llm = provider
+        fast_llm: LLMProvider | None = None
         if llm is None:
             llm_client = httpx.AsyncClient(
                 timeout=httpx.Timeout(settings.llm_timeout_seconds, connect=10.0)
             )
             owned.append(llm_client)
             llm = build_provider(settings, llm_client)
+            fast_llm = build_fast_provider(settings, llm_client, llm)
 
         app.state.settings = settings
         app.state.http = http
         app.state.provider = llm
+        app.state.fast_provider = fast_llm
         app.state.db = database or Database(settings.sqlalchemy_url)
         app.state.chat_limiter = RateLimiter(settings.rate_limit_per_minute)
         app.state.confirmations = Confirmations(settings.confirm_timeout_seconds)
         log.info("LLM provider: %s (%s)", llm.name, llm.model)
+        if fast_llm is not None:
+            log.info("Fast model for quick questions: %s", settings.groq_fast_model)
         try:
             yield
         finally:
@@ -221,6 +226,10 @@ def create_app(
         previous = [t["name"] for row in history_rows_tools(rows) for t in row]
         specs = select_tools(body.message, previous)
         planned = body.mode == "plan" or (body.mode == "auto" and needs_plan(body.message))
+        # Short one-step questions go to the fast model when one is configured.
+        fast: LLMProvider | None = getattr(request.app.state, "fast_provider", None)
+        if fast is not None and not planned and is_quick(body.message):
+            llm = fast
 
         async def events() -> AsyncIterator[Any]:
             """Planner for multi-part requests, the plain loop for everything else."""

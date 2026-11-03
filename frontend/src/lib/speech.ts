@@ -183,6 +183,12 @@ export interface SpeakOptions {
 /** Reads replies aloud, a sentence or two at a time. */
 export class Speaker {
   private token = 0;
+  // Streaming mode: sentences are queued as they arrive; onEnd fires once the
+  // stream is closed and the last queued sentence has been spoken.
+  private streamOpen = false;
+  private pending = 0;
+  private streamOptions: SpeakOptions | null = null;
+  private streamEnd: (() => void) | null = null;
 
   get speaking(): boolean {
     return speechSupport.synthesis && (window.speechSynthesis.speaking || window.speechSynthesis.pending);
@@ -198,8 +204,8 @@ export class Speaker {
       return;
     }
     const synth = window.speechSynthesis;
-    synth.cancel();
-    const token = ++this.token;
+    this.cancel(); // also closes any streaming session
+    const token = this.token;
     const voices = synth.getVoices();
     const voice =
       voices.find((v) => v.voiceURI === options.voiceURI) ??
@@ -224,9 +230,73 @@ export class Speaker {
     }
   }
 
+  /** Start a reply that will arrive in pieces. Cancels anything already speaking. */
+  startStream(options: SpeakOptions, onEnd: () => void): void {
+    this.cancel();
+    this.streamOpen = true;
+    this.pending = 0;
+    this.streamOptions = options;
+    this.streamEnd = onEnd;
+  }
+
+  /** Queue the next finished sentence(s) of a streaming reply. */
+  pushStream(text: string): void {
+    if (!this.streamOpen || !this.streamOptions || !speechSupport.synthesis || !text.trim()) return;
+    const synth = window.speechSynthesis;
+    const token = this.token;
+    const options = this.streamOptions;
+    const voice = this.pickVoice(options);
+    for (const chunk of speechChunks(text)) {
+      const utterance = new SpeechSynthesisUtterance(chunk);
+      if (voice) utterance.voice = voice;
+      utterance.lang = voice?.lang ?? options.lang;
+      utterance.rate = options.rate;
+      const done = () => {
+        if (token !== this.token) return;
+        this.pending -= 1;
+        this.maybeFinishStream();
+      };
+      utterance.onend = done;
+      utterance.onerror = done;
+      this.pending += 1;
+      synth.speak(utterance);
+    }
+  }
+
+  /** No more text is coming; onEnd fires when the queue drains. */
+  endStream(): void {
+    if (!this.streamOpen) return;
+    this.streamOpen = false;
+    this.maybeFinishStream();
+  }
+
+  get streaming(): boolean {
+    return this.streamOpen || this.pending > 0;
+  }
+
+  private maybeFinishStream(): void {
+    if (this.streamOpen || this.pending > 0 || !this.streamEnd) return;
+    const end = this.streamEnd;
+    this.streamEnd = null;
+    end();
+  }
+
+  private pickVoice(options: SpeakOptions): SpeechSynthesisVoice | null {
+    const voices = window.speechSynthesis.getVoices();
+    return (
+      voices.find((v) => v.voiceURI === options.voiceURI) ??
+      voices.find((v) => v.lang === options.lang) ??
+      voices.find((v) => v.lang.startsWith("en")) ??
+      null
+    );
+  }
+
   /** Stop speaking immediately. Pending onEnd callbacks are dropped. */
   cancel(): void {
     this.token += 1;
+    this.streamOpen = false;
+    this.pending = 0;
+    this.streamEnd = null;
     if (speechSupport.synthesis) window.speechSynthesis.cancel();
   }
 }

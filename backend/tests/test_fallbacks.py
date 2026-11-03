@@ -117,3 +117,11 @@ async def test_when_every_provider_fails_the_error_names_each_one():
             pass
     assert "[groq] Groq rejected the API key." in str(caught.value) and "[gemini]" in str(caught.value)
     assert caught.value.kind == "rate_limit"
+
+
+def test_prompt_stops_the_model_guessing_its_own_identity():
+    from app.agent.prompts import build_system_prompt
+    from app.tools.base import UserPrefs
+
+    prompt = build_system_prompt(UserPrefs())
+    assert "Never claim to be GPT-4" in prompt and "Home page shows" in prompt

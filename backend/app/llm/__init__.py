@@ -142,6 +142,30 @@ def _per_key(settings: Settings, client: httpx.AsyncClient, field: str, make) ->
     return [make(settings.model_copy(update={field: key}), client) for key in _keys(getattr(settings, field))]
 
 
+def build_fast_provider(
+    settings: Settings, client: httpx.AsyncClient, main: LLMProvider
+) -> LLMProvider | None:
+    """A small fast model for quick questions, falling back to the main chain.
+
+    Off unless GROQ_FAST_MODEL and a Groq key are set.
+    """
+    keys = _keys(settings.groq_api_key)
+    if not settings.groq_fast_model or not keys:
+        return None
+    fast = OpenAICompatProvider(
+        name="groq-fast",
+        base_url=GROQ_BASE_URL,
+        api_key=keys[0],
+        model=settings.groq_fast_model,
+        client=client,
+        # Short answers only: a lower ceiling keeps it quick and leaves no room for rambling.
+        extra_body={"max_completion_tokens": min(1024, settings.llm_max_output_tokens)},
+        label="Groq",
+        env_prefix="GROQ",
+    )
+    return FallbackProvider([fast, main])
+
+
 def build_provider(settings: Settings, client: httpx.AsyncClient) -> LLMProvider:
     """Return the provider named by LLM_PROVIDER.
 
@@ -189,6 +213,7 @@ __all__ = [
     "ChatMessage",
     "DemoProvider",
     "FallbackProvider",
+    "build_fast_provider",
     "GeminiProvider",
     "LLMError",
     "LLMProvider",
