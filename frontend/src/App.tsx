@@ -1,49 +1,56 @@
-import { useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, type ReactNode } from "react";
 
 import { HandCursors, Toasts } from "./components/CameraPreview";
 import { ConfirmCard } from "./components/ConfirmCard";
 import { Dock } from "./components/Dock";
 import { Drawer } from "./components/drawers/Drawer";
-import { Scene } from "./components/Scene";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { SwipeHint } from "./components/SwipeHint";
 import { TopBar } from "./components/TopBar";
-import { api } from "./lib/api";
 import { ask, handleUtterance, stopEverything } from "./lib/assistant";
+import { startConnection } from "./lib/connection";
 import { globeControl } from "./lib/globeControl";
 import { handTracker } from "./lib/handTracker";
 import { subsolarPoint } from "./lib/sun";
-import { slideDirection, useRoute, type PageId } from "./lib/router";
-import { AgentPage } from "./pages/AgentPage";
-import { CommandPage } from "./pages/CommandPage";
-import { EarthPage } from "./pages/EarthPage";
-import { GithubPage } from "./pages/GithubPage";
+import { currentPage, slideDirection, useRoute, type PageId } from "./lib/router";
 import { HomePage } from "./pages/HomePage";
-import { MapPage } from "./pages/MapPage";
-import { MemoryPage } from "./pages/MemoryPage";
-import { NewsPage } from "./pages/NewsPage";
-import { SatellitesPage } from "./pages/SatellitesPage";
-import { WeatherPage } from "./pages/WeatherPage";
 import { useStore } from "./store/useStore";
 
-/** Keep trying to reach the backend. Free hosts sleep when idle and take a while to wake. */
-function useServerConnection(): void {
+// Home is in the first download. Everything else follows once Home is on screen, so the
+// app opens quickly and changing page is still instant.
+const LOADERS = {
+  scene: () => import("./components/Scene").then((m) => ({ default: m.Scene })),
+  command: () => import("./pages/CommandPage").then((m) => ({ default: m.CommandPage })),
+  agent: () => import("./pages/AgentPage").then((m) => ({ default: m.AgentPage })),
+  weather: () => import("./pages/WeatherPage").then((m) => ({ default: m.WeatherPage })),
+  earth: () => import("./pages/EarthPage").then((m) => ({ default: m.EarthPage })),
+  satellites: () => import("./pages/SatellitesPage").then((m) => ({ default: m.SatellitesPage })),
+  map: () => import("./pages/MapPage").then((m) => ({ default: m.MapPage })),
+  news: () => import("./pages/NewsPage").then((m) => ({ default: m.NewsPage })),
+  github: () => import("./pages/GithubPage").then((m) => ({ default: m.GithubPage })),
+  memory: () => import("./pages/MemoryPage").then((m) => ({ default: m.MemoryPage })),
+};
+const Scene = lazy(LOADERS.scene);
+const CommandPage = lazy(LOADERS.command);
+const AgentPage = lazy(LOADERS.agent);
+const WeatherPage = lazy(LOADERS.weather);
+const EarthPage = lazy(LOADERS.earth);
+const SatellitesPage = lazy(LOADERS.satellites);
+const MapPage = lazy(LOADERS.map);
+const NewsPage = lazy(LOADERS.news);
+const GithubPage = lazy(LOADERS.github);
+const MemoryPage = lazy(LOADERS.memory);
+
+/** Fetch the other pages one at a time while nothing else is going on. */
+function usePreloadedPages(): void {
   useEffect(() => {
     let stopped = false;
-    let timer = 0;
-    let attempts = 0;
-    const connect = async () => {
-      try {
-        const config = await api.config();
+    const timer = window.setTimeout(async () => {
+      for (const load of Object.values(LOADERS)) {
         if (stopped) return;
-        useStore.getState().setConnection("ready", config);
-      } catch {
-        if (stopped) return;
-        attempts += 1;
-        if (attempts >= 2) useStore.getState().setConnection("unreachable");
-        timer = window.setTimeout(connect, 3000);
+        await load().catch(() => undefined);
       }
-    };
-    void connect();
+    }, 2500);
     return () => {
       stopped = true;
       window.clearTimeout(timer);
@@ -67,26 +74,52 @@ const PAGE_BODIES: Record<PageId, () => ReactNode> = {
 /** Pages where dragging or scrolling on the globe turns it. */
 const INTERACTIVE_GLOBE: PageId[] = ["command", "earth", "home", "satellites"];
 
+/** Pages set against the night sky, where satellites and city lights show up. The rest use open sky. */
+const NIGHT_SKY: PageId[] = ["earth", "satellites"];
+
 /** Shows the current page. Changing page replaces it and slides the new one in from the side the hand or button moved. */
 function PageHost() {
   const route = useRoute();
   return (
     <div className="page-host">
       <div className="page" key={route.id} data-page={route.id} data-globe={route.globe} data-slide={slideDirection() === 1 ? "next" : "previous"}>
-        {PAGE_BODIES[route.id]()}
+        <ErrorBoundary
+          resetKey={route.id}
+          fallback={(retry) => (
+            <div className="crash" role="alert">
+              <h1>This page hit a problem</h1>
+              <p>The rest of Aura still works.</p>
+              <button type="button" className="btn primary big" onClick={retry}>
+                Try again
+              </button>
+            </div>
+          )}
+        >
+          <Suspense fallback={null}>{PAGE_BODIES[route.id]()}</Suspense>
+        </ErrorBoundary>
       </div>
     </div>
   );
 }
 
 export function App() {
-  useServerConnection();
+  useEffect(startConnection, []);
+  usePreloadedPages();
   const route = useRoute();
+  const night = NIGHT_SKY.includes(route.id);
+
+  // The stylesheet lays out the bars and backdrop from these two attributes.
+  useLayoutEffect(() => {
+    document.documentElement.dataset.page = route.id;
+    document.documentElement.dataset.sky = night ? "night" : "day";
+  }, [route.id, night]);
 
   useEffect(() => {
-    // Open on the sunlit side of the Earth, turning in from the default view.
-    const sun = subsolarPoint(new Date());
-    globeControl.faceTowards(sun.lat, sun.lon);
+    // Home shows a fully lit Earth, facing India. Elsewhere night is drawn, so open on the sunlit side.
+    if (currentPage().id !== "home") {
+      const sun = subsolarPoint(new Date());
+      globeControl.faceTowards(sun.lat, sun.lon);
+    }
 
     // Show the guide once, the first time someone opens the app.
     const { settings, setDrawer, updateSettings } = useStore.getState();
@@ -120,7 +153,11 @@ export function App() {
 
   return (
     <>
-      <Scene active={route.globe} interactive={route.globe && INTERACTIVE_GLOBE.includes(route.id)} />
+      <ErrorBoundary resetKey={route.id} fallback={() => null}>
+        <Suspense fallback={null}>
+          <Scene active={route.globe} interactive={route.globe && INTERACTIVE_GLOBE.includes(route.id)} night={night} />
+        </Suspense>
+      </ErrorBoundary>
       <PageHost />
       <TopBar />
       <Dock />

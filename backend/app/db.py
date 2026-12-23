@@ -6,12 +6,15 @@ Postgres (in the cloud); only DATABASE_URL changes.
 """
 from __future__ import annotations
 
+import threading
 import uuid
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Iterator
 
+from sqlalchemy.engine import Engine
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, create_engine, delete, func, select
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 
@@ -111,15 +114,46 @@ class Database:
 
     def __init__(self, url: str) -> None:
         kwargs: dict[str, Any] = {}
+        in_memory = url in ("sqlite://", "sqlite:///:memory:")
+        # An in-memory database is one shared connection, which two threads must not use at once.
+        self._turn: AbstractContextManager[Any] = threading.RLock() if in_memory else nullcontext()
         if url.startswith("sqlite"):
             kwargs["connect_args"] = {"check_same_thread": False}
-            if url in ("sqlite://", "sqlite:///:memory:"):
+            if in_memory:
                 kwargs["poolclass"] = StaticPool  # one shared connection keeps the in-memory DB alive
         else:
             kwargs["pool_pre_ping"] = True  # hosted Postgres drops idle connections
-        self.engine = create_engine(url, **kwargs)
-        self._session = sessionmaker(self.engine, expire_on_commit=False)
-        Base.metadata.create_all(self.engine)
+            kwargs["pool_recycle"] = 240  # Neon suspends after 5 idle minutes; don't hold connections past that
+            kwargs["pool_timeout"] = 10
+            kwargs["connect_args"] = {
+                "connect_timeout": 10,
+                # Neon and Supabase hand out pooled addresses (PgBouncer), where a statement
+                # prepared on one connection is missing on the next. Without this, queries
+                # fail now and then with "prepared statement does not exist".
+                "prepare_threshold": None,
+            }
+        self.engine: Engine = create_engine(url, **kwargs)
+        self._sessions = sessionmaker(self.engine, expire_on_commit=False)
+        self._ready = False
+        self._setup = threading.Lock()
+        if url.startswith("sqlite"):
+            self.prepare()
+
+    def prepare(self) -> None:
+        """Create any missing tables. Safe to call again. On hosted Postgres this waits
+        until first use, so a sleeping database can't stop the server from starting."""
+        if self._ready:
+            return
+        with self._setup:
+            if not self._ready:
+                Base.metadata.create_all(self.engine)
+                self._ready = True
+
+    @contextmanager
+    def _session(self) -> Iterator[Session]:
+        self.prepare()
+        with self._turn, self._sessions() as session:
+            yield session
 
     # ---- conversations ----------------------------------------------------
 
@@ -392,4 +426,5 @@ class Database:
             return self._run_dict(row, full=True)
 
     def close(self) -> None:
-        self.engine.dispose()
+        with self._turn:
+            self.engine.dispose()

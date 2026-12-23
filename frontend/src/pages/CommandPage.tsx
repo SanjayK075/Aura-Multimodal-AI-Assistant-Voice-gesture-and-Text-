@@ -13,8 +13,9 @@ const IDEAS = [
 
 /** The original Aura experience: ask, and answers float around the globe. */
 export function CommandPage() {
-  useGlobeStage({}, { rings: true, terminator: true });
   const empty = useStore((s) => s.panels.length === 0);
+  // Sit between the top bar and whatever is at the bottom: suggestions at first, captions once answers arrive.
+  useGlobeStage({ frame: { centre: 0.5, height: 0.48, width: 0.16, above: 70, below: empty ? 330 : 260 } }, { rings: true, terminator: false });
   const ready = useStore((s) => s.connection === "ready");
   const busy = useStore((s) => s.busy);
   return (

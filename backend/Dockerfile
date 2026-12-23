@@ -8,6 +8,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
+# Compile now, so a cold start doesn't have to.
+RUN python -m compileall -q app
 
 # Don't run as root inside the container.
 RUN useradd --create-home aura && chown -R aura /app

@@ -8,6 +8,7 @@
 import { useStore } from "../store/useStore";
 import type { AgentConfirm, AgentRun, AgentStep, PanelData } from "../store/types";
 import { ApiError, api, streamChat } from "./api";
+import { connect } from "./connection";
 import { currentPage, navigate, pageById, swipePage, type PageId } from "./router";
 import { globeControl } from "./globeControl";
 import { takeSpeakable, toSpeech } from "./markdown";
@@ -164,12 +165,42 @@ function fail(message: string): void {
   }, 5000);
 }
 
+/** A question asked while the server was waking, answered as soon as it is up. */
+let waiting: string | null = null;
+
+useStore.subscribe((state, previous) => {
+  if (state.connection !== "ready" || previous.connection === "ready" || waiting === null) return;
+  const question = waiting;
+  waiting = null;
+  void ask(question);
+});
+
+function waitForServer(question: string): void {
+  waiting = question;
+  const store = useStore.getState();
+  store.setBusy(false);
+  store.setPhase("idle");
+  store.setCaption({ you: question, interim: "", aura: "" });
+  store.toast("The server is waking up. I'll answer as soon as it's ready.");
+}
+
+const PROVIDER_NAMES: Record<string, string> = { gemini: "Gemini", groq: "Groq", "groq-fast": "Groq", openai_compat: "The backup model" };
+
+/** Keep the model shown on screen in step with the one that really answered. */
+function noteProvider(provider: string, model: string): void {
+  const store = useStore.getState();
+  const { config } = store;
+  if (!config || config.demo || !PROVIDER_NAMES[provider] || (config.provider === provider && config.model === model)) return;
+  if (PROVIDER_NAMES[config.provider] !== PROVIDER_NAMES[provider]) store.toast(`${PROVIDER_NAMES[provider]} answered this one.`);
+  store.setConnection(store.connection, { ...config, provider, model });
+}
+
 export async function ask(question: string): Promise<void> {
   const text = question.trim();
   const store = useStore.getState();
   if (!text) return;
   if (store.connection !== "ready") {
-    store.toast("Still connecting to the server. Try again in a moment.");
+    waitForServer(text);
     return;
   }
   const limit = store.config?.max_message_chars ?? 2000;
@@ -348,6 +379,7 @@ export async function ask(question: string): Promise<void> {
         settle();
         s.setFollowups((data.followups as string[] | undefined) ?? []);
         s.setBusy(false);
+        noteProvider(String(data.provider ?? ""), String(data.model ?? ""));
         s.touchServer();
         if (voiceOn) speakAhead(true);
         else speak(answer);
@@ -390,6 +422,11 @@ export async function ask(question: string): Promise<void> {
       return;
     }
     settle();
+    if (error instanceof ApiError && error.status === 0 && useStore.getState().connection === "ready") {
+      waitForServer(text); // it went to sleep, or is restarting: wake it and ask again
+      connect();
+      return;
+    }
     fail(error instanceof ApiError ? error.message : "Something went wrong. Try again.");
   } finally {
     if (activeRequest === controller) activeRequest = null;

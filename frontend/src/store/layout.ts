@@ -1,9 +1,9 @@
 /** Where panels go on screen. Pure functions, so placement can be unit tested. */
 import type { PanelData } from "./types";
 
-export const TOP_BAR = 56;
+export const TOP_BAR = 66;
 /** Space kept clear at the bottom for captions, suggestions and the question box. */
-export const DOCK = 204;
+export const DOCK = 252;
 export const EDGE = 20;
 const GAP = 16;
 /** Below this width panels stop floating and stack in a scrolling column. */

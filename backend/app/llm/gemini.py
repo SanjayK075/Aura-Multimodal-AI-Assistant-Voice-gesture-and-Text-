@@ -134,12 +134,15 @@ class GeminiProvider:
     def _error(self, status: int, payload: Any) -> LLMError:
         detail = ""
         retry_after: float | None = None
+        daily = False
         if isinstance(payload, list) and payload:
             payload = payload[0]
         if isinstance(payload, dict):
             err = payload.get("error") or {}
             detail = str(err.get("message") or "")
             for item in err.get("details") or []:
+                violations = str(item.get("violations") or "")
+                daily = daily or "PerDay" in violations
                 match = re.fullmatch(r"([\d.]+)s", str(item.get("retryDelay", "")))
                 if match:
                     retry_after = float(match.group(1))
@@ -153,6 +156,8 @@ class GeminiProvider:
                 f"Gemini has no model called '{self.model}'. Set GEMINI_MODEL in backend/.env "
                 "to a current one; `python -m app.doctor` lists them."
             )
+        elif kind == "rate_limit" and daily:
+            text = "Gemini's free quota for today is used up."
         elif kind == "rate_limit":
             wait = f" Try again in about {int(retry_after) + 1} seconds." if retry_after else ""
             text = f"Gemini's free quota is used up for the moment.{wait}"
@@ -160,7 +165,7 @@ class GeminiProvider:
             text = "Gemini is having trouble right now. Try again in a moment."
         else:
             text = f"Gemini rejected the request: {detail or f'HTTP {status}'}"
-        return LLMError(text, kind=kind, status=status, retry_after=retry_after)
+        return LLMError(text, kind=kind, status=status, retry_after=retry_after, daily=daily and kind == "rate_limit")
 
     # ---- streaming --------------------------------------------------------
 

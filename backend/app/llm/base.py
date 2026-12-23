@@ -79,16 +79,20 @@ class LLMError(Exception):
         kind: str = "server",
         status: int | None = None,
         retry_after: float | None = None,
+        daily: bool = False,
+        permanent: bool = False,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.kind = kind
         self.status = status
         self.retry_after = retry_after
+        self.daily = daily  # today's allowance is gone, so waiting a minute won't help
+        self.permanent = permanent  # this exact request can never succeed at this provider
 
     @property
     def retryable(self) -> bool:
-        return self.kind in self.RETRYABLE
+        return self.kind in self.RETRYABLE and not self.daily and not self.permanent
 
 
 class LLMProvider(Protocol):

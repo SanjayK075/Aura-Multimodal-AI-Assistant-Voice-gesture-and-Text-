@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { stopSpeaking, toggleMic } from "../lib/assistant";
 import { neighbour, navigate, PAGES, useRoute } from "../lib/router";
@@ -31,7 +31,14 @@ function useStatus(): { tone: string; text: string } {
   const phase = useStore((s) => s.phase);
   const label = useStore((s) => s.phaseLabel);
   const micOn = useStore((s) => s.micOn);
-  if (connection === "connecting") return { tone: "waiting", text: "Connecting to the server" };
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (connection !== "connecting") return;
+    const timer = window.setTimeout(() => setSlow(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [connection]);
+  if (connection === "connecting") return { tone: "waiting", text: slow ? "Waking the server, up to a minute" : "Connecting" };
   if (connection === "unreachable") return { tone: "error", text: "Server not responding. Retrying" };
   switch (phase) {
     case "thinking":

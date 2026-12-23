@@ -147,6 +147,13 @@ class OpenAICompatProvider:
             "model" in lowered and "does not exist" in lowered
         ):
             kind = "model"
+        if status == 413 or "request too large" in lowered:
+            # Over the free tier's tokens-per-minute in one go. It would never fit, however long we wait.
+            return LLMError(
+                f"That request is too big for {self.label}'s free limit.",
+                kind="rate_limit", status=status, permanent=True,
+            )
+        daily = kind == "rate_limit" and ("per day" in lowered or "(tpd)" in lowered or "(rpd)" in lowered)
         if kind == "auth":
             text = f"{self.label} rejected the API key. Check {self.env_prefix}_API_KEY in backend/.env."
         elif kind == "model":
@@ -161,7 +168,7 @@ class OpenAICompatProvider:
             text = f"{self.label} is having trouble right now. Try again in a moment."
         else:
             text = f"{self.label} rejected the request: {detail or f'HTTP {status}'}"
-        return LLMError(text, kind=kind, status=status, retry_after=retry_after)
+        return LLMError(text, kind=kind, status=status, retry_after=retry_after, daily=daily)
 
     # ---- streaming --------------------------------------------------------
 

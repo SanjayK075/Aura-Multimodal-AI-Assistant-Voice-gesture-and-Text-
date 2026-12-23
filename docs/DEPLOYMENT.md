@@ -71,7 +71,7 @@ Browsers block a site from calling another site unless that site allows it (CORS
 
 ## 5. Try it
 
-Open the frontend address in Chrome. If the backend was asleep the top bar says "Connecting to the server" for up to a minute, then "Ready". Ask a question, then turn on the camera and microphone. Both need HTTPS, which these hosts provide.
+Open the frontend address in Chrome. If the backend was asleep the top bar says "Waking the server" for up to a minute, then "Ready". You can ask straight away; the answer comes once it is up. Ask a question, then turn on the camera and microphone. Both need HTTPS, which these hosts provide.
 
 ## Things to know
 
@@ -90,3 +90,9 @@ Open the frontend address in Chrome. If the backend was asleep the top bar says 
 | Backend deploy fails at start | Read Render's log. A bad `DATABASE_URL` or `LLM_PROVIDER` is reported there in plain words. |
 | History disappears | `DATABASE_URL` isn't set, so it is using a SQLite file on a disk that gets wiped. |
 | Camera or microphone unavailable | The page isn't on HTTPS, or permission was denied in the browser. |
+
+## Keeping the server awake
+
+Render's free server sleeps after 15 quiet minutes. While someone has Aura open the page keeps it awake. To skip the first wait too, let a free monitor such as [UptimeRobot](https://uptimerobot.com/) open `https://<your-service>.onrender.com/api/health` every 5 to 10 minutes. That check doesn't touch the database, so Neon can still sleep.
+
+Render's free hours are shared by all free services in your account. One service awake all month uses nearly all of them, so do this for one service only.

@@ -172,14 +172,30 @@ export class HandTracker {
     }
     if (generation !== this.generation) return;
 
+    let failures = 0;
     const tick = () => {
       if (generation !== this.generation) return;
       if (video.readyState >= 2 && video.currentTime !== this.lastVideoTime && video.videoWidth > 0) {
         this.lastVideoTime = video.currentTime;
         this.aspect = video.videoWidth / video.videoHeight;
         const now = performance.now();
-        const result = landmarker.detectForVideo(video, now);
-        this.process(result.landmarks, now);
+        try {
+          const result = landmarker.detectForVideo(video, now);
+          this.process(result.landmarks, now);
+          failures = 0;
+        } catch (error) {
+          // One bad frame is nothing. A run of them means the graphics chip was taken away.
+          failures += 1;
+          if (failures >= 20) {
+            console.error(error);
+            this.landmarker = null;
+            this.stop();
+            const { setCamera, toast } = useStore.getState();
+            setCamera(false);
+            toast("Hand tracking stopped working. Turn the camera on again to restart it.", "error");
+            return;
+          }
+        }
       }
       this.frameRequest = requestAnimationFrame(tick);
     };
@@ -267,7 +283,7 @@ export class HandTracker {
     const pinching = frame.hands.some((h) => h.pinching);
     for (const hand of hands) {
       if (hand.length < 21) continue;
-      context.strokeStyle = pinching ? "#ff7a59" : "#f2b45a";
+      context.strokeStyle = pinching ? "#ff6b2c" : "#8fd0f5";
       context.lineWidth = 2.5;
       context.beginPath();
       for (const [a, b] of BONES) {

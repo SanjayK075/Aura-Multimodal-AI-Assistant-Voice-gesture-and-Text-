@@ -16,6 +16,8 @@ const prefsSource = () => useStore.getState();
 
 /** Empty locally (Vite proxies /api). Set VITE_API_URL when the backend is on another site. */
 const BASE = (import.meta.env.VITE_API_URL ?? "").replace(/\/+$/, "");
+/** True when the backend is a separate, hosted server, which may be asleep. */
+export const HOSTED = BASE !== "";
 const CLIENT_KEY = "aura.clientId";
 
 /**
@@ -50,7 +52,8 @@ async function errorFrom(response: Response): Promise<ApiError> {
     const body = (await response.json()) as { message?: string };
     if (body.message) message = body.message;
   } catch {
-    // Not JSON; keep the generic message.
+    // Not from Aura's own server: the host answers for it (502 to 504) while it is asleep or restarting.
+    if (response.status >= 502 && response.status <= 504) return new ApiError("The server isn't up yet.", 0);
   }
   return new ApiError(message, response.status);
 }
@@ -70,6 +73,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  health: () => request<{ status: string }>("/api/health"),
   config: (signal?: AbortSignal) => request<ServerConfig>("/api/config", { signal }),
   conversations: () =>
     request<{ conversations: ConversationSummary[] }>("/api/conversations").then((r) => r.conversations),

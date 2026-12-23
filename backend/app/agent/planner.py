@@ -40,7 +40,7 @@ from ..llm.demo import route
 from ..tools.base import ToolContext, ToolError, ToolResult, UserPrefs, clip
 from .confirm import Confirmations, describe_action
 from .followups import suggest
-from .loop import MAX_MODEL_RETRIES, MAX_RETRY_WAIT_SECONDS, AgentEvent
+from .loop import MAX_MODEL_RETRIES, MAX_RETRY_WAIT_SECONDS, RETRY_WINDOW_SECONDS, AgentEvent
 
 MAX_PLAN_STEPS = 8
 MAX_REPAIRS = 2
@@ -271,6 +271,7 @@ async def complete(
 ) -> tuple[ChatMessage, dict[str, int]]:
     """One non-streamed model call, retried on short rate limits and outages."""
     attempt = 0
+    started = time.monotonic()
     while True:
         try:
             turn: ChatMessage | None = None
@@ -284,7 +285,8 @@ async def complete(
         except LLMError as error:
             attempt += 1
             wait = error.retry_after if error.retry_after is not None else 1.5 * attempt
-            if not error.retryable or attempt > MAX_MODEL_RETRIES or wait > MAX_RETRY_WAIT_SECONDS:
+            out_of_time = time.monotonic() - started > RETRY_WINDOW_SECONDS
+            if not error.retryable or attempt > MAX_MODEL_RETRIES or wait > MAX_RETRY_WAIT_SECONDS or out_of_time:
                 raise
             await sleep(wait)
 

@@ -104,7 +104,7 @@ export function Dock() {
             value={text}
             maxLength={limit}
             onChange={(event) => setText(event.target.value)}
-            placeholder={ready ? "Ask anything" : "Waiting for the server"}
+            placeholder={ready ? "Ask anything" : "Ask now, I'll answer when the server is awake"}
             autoComplete="off"
             enterKeyHint="send"
           />
@@ -116,7 +116,7 @@ export function Dock() {
               <StopIcon />
             </IconButton>
           ) : (
-            <IconButton label="Send" type="submit" className="primary" disabled={!text.trim() || !ready}>
+            <IconButton label="Send" type="submit" className="primary" disabled={!text.trim()}>
               <SendIcon />
             </IconButton>
           )}

@@ -2,16 +2,16 @@ import type { AirData } from "../../store/types";
 import { Gauge, Sparkline } from "../charts";
 
 export const AQI_COLORS: Record<string, string> = {
-  good: "#9cc9a1",
-  moderate: "#f2d16b",
-  sensitive: "#f2b45a",
-  unhealthy: "#ff7a59",
-  very_unhealthy: "#d98cb3",
-  hazardous: "#e0526b",
+  good: "#1f7f4d",
+  moderate: "#8f6500",
+  sensitive: "#b8560a",
+  unhealthy: "#c2341c",
+  very_unhealthy: "#8d3573",
+  hazardous: "#7d1128",
 };
 
 export function aqiColor(level: string): string {
-  return AQI_COLORS[level] ?? "#f2b45a";
+  return AQI_COLORS[level] ?? "#0b5688";
 }
 
 export function AirBody({ data }: { data: AirData }) {

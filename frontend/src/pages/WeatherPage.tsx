@@ -116,7 +116,7 @@ export function WeatherPage() {
         <div className="stack">
           <Card title="Outdoor score">
             {score != null ? (
-              <Gauge value={score} max={10} color={score >= 7 ? "#9cc9a1" : score >= 4 ? "#f2d16b" : "#ff7a59"} label={`Outdoor score ${score} out of 10`}>
+              <Gauge value={score} max={10} color={score >= 7 ? "#2e9e63" : score >= 4 ? "#d9a400" : "#d8432b"} label={`Outdoor score ${score} out of 10`}>
                 <strong>{score}</strong>
                 <span>out of 10</span>
               </Gauge>
@@ -131,7 +131,7 @@ export function WeatherPage() {
                 <p className="mini-title">Temperature</p>
                 <Sparkline values={hours.map((h) => h.temperature)} label="Temperature over the next day" />
                 <p className="mini-title">Chance of rain</p>
-                <Sparkline values={hours.map((h) => h.rain_chance)} color="#ff7a59" min={0} max={100} label="Rain chance over the next day" />
+                <Sparkline values={hours.map((h) => h.rain_chance)} color="#0b5688" min={0} max={100} label="Rain chance over the next day" />
                 <p className="muted small">
                   From {clockTime(hours[0]!.time)} to {clockTime(hours[hours.length - 1]!.time)}, local time.
                 </p>

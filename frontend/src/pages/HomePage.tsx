@@ -1,109 +1,113 @@
-import { AuraOrb } from "../components/AuraOrb";
 import { HandIcon, MicIcon } from "../components/icons";
-import { Card, Loaded, SourceNote, Stat, useTool } from "../components/page/kit";
+import { useTool } from "../components/page/kit";
 import { PAGE_ICONS } from "../components/pageIcons";
-import { toggleMic } from "../lib/assistant";
+import { ask, toggleMic } from "../lib/assistant";
 import { navigate, PAGES } from "../lib/router";
 import { useGlobeStage } from "../lib/useGlobeLayout";
 import type { SpaceData, WeatherData } from "../store/types";
 import { useStore } from "../store/useStore";
 
 const FEATURES = PAGES.filter((page) => page.id !== "home");
+const EXAMPLE = "Compare the weather in Pune and Delhi, then recommend one";
 
 function WeatherTile() {
   const city = useStore((s) => s.settings.defaultCity);
   const weather = useTool("get_weather", city ? { city, days: 1 } : null);
   const w = weather.response?.panel as WeatherData | null | undefined;
+  const temperature = w?.current.temperature;
+  const note = !city ? "Add your city in Settings" : weather.error ? "Couldn't load it. Tap to open" : (w?.current.description ?? "Loading");
   return (
-    <button type="button" className="tile-link" onClick={() => navigate("weather")}>
-      <Stat
-        label={city ? `Weather in ${city}` : "Weather"}
-        value={w ? `${Math.round(w.current.temperature ?? 0)}${w.units.temperature}` : city ? "…" : "Add a city"}
-        hint={w ? w.current.description : city ? "" : "Settings, top right"}
-      />
+    <button type="button" className="tile tile-weather" onClick={() => (city ? navigate("weather") : useStore.getState().setDrawer("settings"))}>
+      <span className="tile-value" data-text={!city || undefined}>
+        {!city ? "Weather" : temperature == null ? "–" : `${Math.round(temperature)}°`}
+      </span>
+      <span className="tile-place">
+        {city}
+        <small>{note}</small>
+      </span>
     </button>
   );
 }
 
-function PictureOfTheDay() {
+function PictureTile() {
   const state = useTool("get_space_picture", {});
+  const data = state.response?.panel as SpaceData | null | undefined;
+  const note = data ? data.title : state.error ? "Couldn't load it. Tap to try again" : "Loading";
+  const caption = (
+    <span className="tile-caption">
+      NASA picture of the day
+      <small>{note}</small>
+    </span>
+  );
+  if (!data?.image) {
+    return (
+      <button type="button" className="tile tile-photo" onClick={state.reload}>
+        {caption}
+      </button>
+    );
+  }
   return (
-    <Card title="NASA picture of the day" className="apod-card">
-      <Loaded state={state}>
-        {(response) => {
-          const data = response.panel as SpaceData | null;
-          if (!data) return <p className="empty">NASA sent nothing today.</p>;
-          return (
-            <div className="apod-row">
-              {data.image && (
-                <a href={data.hd_image ?? data.image} target="_blank" rel="noopener noreferrer" className="apod-link">
-                  <img className="apod-thumb" src={data.image} alt={data.title} loading="lazy" />
-                </a>
-              )}
-              <div>
-                <h3>{data.title}</h3>
-                <p className="muted small">{data.date}{data.credit ? `, image by ${data.credit}` : ""}</p>
-                <p className="clamp">{data.explanation}</p>
-                <SourceNote data={data} />
-              </div>
-            </div>
-          );
-        }}
-      </Loaded>
-    </Card>
+    <a className="tile tile-photo" href={data.hd_image ?? data.image} target="_blank" rel="noopener noreferrer" title={data.explanation ?? undefined}>
+      <img src={data.image} alt="" />
+      {caption}
+    </a>
   );
 }
 
+/** A split screen: Aura and what's live now on the tangerine panel, the pages and the turning Earth beside it. */
 export function HomePage() {
-  useGlobeStage({ side: "right", scale: 1.05 }, { rings: true, terminator: true });
+  useGlobeStage({ frame: { centre: 0.82, height: 0.47, width: 0.205 } }, { rings: false, terminator: false });
   const micOn = useStore((s) => s.micOn);
   const cameraOn = useStore((s) => s.cameraOn);
   const config = useStore((s) => s.config);
 
+  const runExample = () => {
+    navigate("command");
+    void ask(EXAMPLE);
+  };
+
   return (
-    <div className="page-inner home" data-wide>
-      <section className="hero">
-        <AuraOrb size={84} />
+    <div className="home">
+      <section className="home-panel">
         <h1 className="hero-title">Aura</h1>
         <p className="hero-tag">
           Talk to it, wave at it, or just click. Aura plans multi-step jobs, calls real weather, GitHub, news and satellite data, and shows its working.
         </p>
         <div className="hero-actions">
           <button type="button" className="btn primary big" onClick={toggleMic}>
-            <MicIcon size={20} /> {micOn ? "Listening, tap to stop" : "Start talking"}
+            <MicIcon size={22} /> {micOn ? "Listening, tap to stop" : "Start talking"}
           </button>
           <button type="button" className="btn big" onClick={() => useStore.getState().setCamera(!cameraOn)}>
-            <HandIcon size={20} /> {cameraOn ? "Hand control is on" : "Turn on hand control"}
+            <HandIcon size={22} /> {cameraOn ? "Hand control is on" : "Turn on hand control"}
           </button>
         </div>
         <p className="hero-hint">
-          Try <q>Compare the weather in Pune and Delhi, then recommend one</q>. With the camera on, sweep an open hand sideways to flip pages.
+          Try{" "}
+          <button type="button" className="hero-example" onClick={runExample}>
+            {EXAMPLE}
+          </button>
         </p>
+        <div className="tiles" aria-label="Live now">
+          <WeatherTile />
+          <PictureTile />
+        </div>
         {config && (
-          <p className="hero-meta muted">
-            {config.demo ? "Demo mode, no AI key set" : `${config.provider}, ${config.model}`} · {config.tools.length} tools
+          <p className="hero-meta">
+            {config.demo ? "Demo mode, no AI key set" : `Answering with ${config.provider}, ${config.model}`}
           </p>
         )}
       </section>
 
-      <div className="tiles" aria-label="Live now">
-        <WeatherTile />
-      </div>
+      <div className="home-window" aria-hidden="true" />
 
-      <PictureOfTheDay />
-
-      <h2 className="section-title">Pages</h2>
-      <ul className="directory">
+      <nav className="home-pages" aria-label="All pages">
         {FEATURES.map((page) => (
-          <li key={page.id}>
-            <button type="button" className="directory-row" onClick={() => navigate(page.id)}>
-              <span className="feature-icon">{PAGE_ICONS[page.id](22)}</span>
-              <span className="feature-title">{page.title}</span>
-              <span className="feature-blurb">{page.blurb}</span>
-            </button>
-          </li>
+          <button type="button" className="home-page" key={page.id} title={page.blurb} onClick={() => navigate(page.id)}>
+            {PAGE_ICONS[page.id](28)}
+            {page.title}
+          </button>
         ))}
-      </ul>
+      </nav>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 """Chooses and builds the LLM provider from settings."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Any, AsyncIterator, Callable
@@ -8,16 +9,17 @@ from typing import Any, AsyncIterator, Callable
 import httpx
 
 from ..config import Settings
-from .base import ChatMessage, LLMError, LLMEvent, LLMProvider, ToolSpec
+from .base import ChatMessage, LLMError, LLMEvent, LLMProvider, ToolSpec, TurnEnd
 from .demo import DemoProvider
 from .gemini import GeminiProvider
 from .openai_compat import GROQ_BASE_URL, OpenAICompatProvider
 
 log = logging.getLogger("aura.llm")
 
-# Failures where trying a different provider can help. A blocked or malformed
-# request would fail the same way anywhere.
-_FALLBACK_KINDS = {"rate_limit", "server", "network", "auth", "model"}
+# A question one provider refuses on safety grounds isn't taken shopping to another.
+# Every other failure can be specific to one provider, "bad request" included:
+# they accept different sizes and schemas.
+_NO_FALLBACK_KINDS = {"blocked"}
 
 
 class FallbackProvider:
@@ -30,26 +32,51 @@ class FallbackProvider:
     A provider that just failed is rested for a while (a simple circuit
     breaker): the following requests go straight to the next one instead of
     paying for a doomed call first. It is tried again once its rest is over.
+
+    A provider that accepts the request and then says nothing is given up on
+    after `first_reply_seconds`, but only while a healthy one is waiting.
     """
 
     DEFAULT_REST_SECONDS = 30.0
+    DAILY_REST_SECONDS = 3600.0  # daily allowances: look again every hour
+    SETUP_REST_SECONDS = 600.0  # a bad key or a retired model won't fix itself in a minute
 
     def __init__(
-        self, providers: list[LLMProvider], clock: Callable[[], float] = time.monotonic
+        self,
+        providers: list[LLMProvider],
+        clock: Callable[[], float] = time.monotonic,
+        first_reply_seconds: float = 12.0,
     ) -> None:
         if not providers:
             raise ValueError("FallbackProvider needs at least one provider")
         self.providers = providers
         self.active = providers[0]
         self._clock = clock
-        self._resting_until: dict[str, float] = {}
+        self.first_reply_seconds = first_reply_seconds
+        # Keyed by the provider object, not its name: two Gemini keys are both
+        # called "gemini" but have separate quotas.
+        self._resting_until: dict[int, float] = {}
 
     def _order(self) -> list[LLMProvider]:
         """Healthy providers first, in their configured order; resting ones as a last resort."""
-        now = self._clock()
-        rested = [p for p in self.providers if self._resting_until.get(p.name, 0) <= now]
-        resting = [p for p in self.providers if p not in rested]
-        return rested + resting
+        rested = [p for p in self.providers if not self._is_resting(p)]
+        resting = [p for p in self.providers if self._is_resting(p)]
+        # Among the resting, the one due back soonest is the best bet.
+        return rested + sorted(resting, key=lambda p: self._resting_until[id(p)])
+
+    def _is_resting(self, provider: LLMProvider) -> bool:
+        return self._resting_until.get(id(provider), 0) > self._clock()
+
+    def _rest(self, provider: LLMProvider, error: LLMError) -> None:
+        if error.permanent or error.kind == "bad_request":
+            return  # about this one request, not about the provider
+        if error.daily:
+            seconds = self.DAILY_REST_SECONDS
+        elif error.kind in ("auth", "model"):
+            seconds = self.SETUP_REST_SECONDS
+        else:
+            seconds = error.retry_after or self.DEFAULT_REST_SECONDS
+        self._resting_until[id(provider)] = self._clock() + seconds
 
     @property
     def name(self) -> str:
@@ -70,26 +97,55 @@ class FallbackProvider:
         order = self._order()
         failures: list[tuple[str, LLMError]] = []
         for index, provider in enumerate(order):
+            is_last = index == len(order) - 1
+            # Only hurry a silent provider along when there is a healthy one to move to.
+            patience: float | None = None
+            if not is_last and not self._is_resting(order[index + 1]):
+                # A forced tool call (a plan) arrives in one piece at the end, so it needs longer.
+                patience = self.first_reply_seconds * (2 if tool_choice else 1)
             emitted = False
+            events = provider.stream(system, messages, tools, context, tool_choice)
             try:
-                async for event in provider.stream(system, messages, tools, context, tool_choice):
+                while True:
+                    try:
+                        event = await asyncio.wait_for(anext(events), None if emitted else patience)
+                    except StopAsyncIteration:
+                        break
+                    except TimeoutError:
+                        raise LLMError(f"{provider.name} took too long to start replying.", kind="network") from None
+                    if not emitted and not is_last and isinstance(event, TurnEnd) and not (
+                        event.message.text or event.message.tool_calls
+                    ):
+                        raise LLMError(f"{provider.name} sent an empty reply.", kind="server")
                     emitted = True
                     self.active = provider
                     yield event
+                self._resting_until.pop(id(provider), None)
                 return
             except LLMError as error:
                 log.warning("LLM provider %s failed (%s, status %s): %s", provider.name, error.kind, error.status, error)
                 failures.append((provider.name, error))
-                if error.kind in _FALLBACK_KINDS:
-                    rest = error.retry_after if error.retry_after else self.DEFAULT_REST_SECONDS
-                    self._resting_until[provider.name] = self._clock() + rest
-                is_last = index == len(order) - 1
-                if emitted or is_last or error.kind not in _FALLBACK_KINDS:
-                    if len(failures) > 1 and not emitted:
-                        # Say what every provider said, not just the last one tried.
-                        detail = " ".join(f"[{name}] {err}" for name, err in failures)
-                        raise LLMError(detail, kind=error.kind, status=error.status, retry_after=error.retry_after) from error
+                self._rest(provider, error)
+                if emitted or error.kind in _NO_FALLBACK_KINDS:
                     raise
+                if is_last:
+                    if len(failures) == 1:
+                        raise
+                    raise _summary(failures) from error
+            finally:
+                await events.aclose()
+
+
+def _summary(failures: list[tuple[str, LLMError]]) -> LLMError:
+    """One error for a chain that failed throughout. It says what every provider
+    said, and carries the most hopeful one's timing so a short wait can be retried."""
+    detail = " ".join(dict.fromkeys(f"[{name}] {error}" for name, error in failures))
+    hopeful = [error for _, error in failures if error.retryable]
+    best = min(hopeful, key=lambda e: e.retry_after or 0) if hopeful else failures[-1][1]
+    return LLMError(
+        detail, kind=best.kind, status=best.status, retry_after=best.retry_after,
+        daily=best.daily, permanent=best.permanent,
+    )
 
 
 def _gemini(settings: Settings, client: httpx.AsyncClient) -> GeminiProvider:
@@ -163,7 +219,7 @@ def build_fast_provider(
         label="Groq",
         env_prefix="GROQ",
     )
-    return FallbackProvider([fast, main])
+    return FallbackProvider([fast, main], first_reply_seconds=settings.llm_first_reply_seconds)
 
 
 def build_provider(settings: Settings, client: httpx.AsyncClient) -> LLMProvider:
@@ -180,12 +236,12 @@ def build_provider(settings: Settings, client: httpx.AsyncClient) -> LLMProvider
         if not settings.gemini_api_key:
             raise ValueError("LLM_PROVIDER=gemini but GEMINI_API_KEY is empty in backend/.env")
         found = _per_key(settings, client, "gemini_api_key", _gemini)
-        return found[0] if len(found) == 1 else FallbackProvider(found)
+        return found[0] if len(found) == 1 else FallbackProvider(found, first_reply_seconds=settings.llm_first_reply_seconds)
     if choice == "groq":
         if not settings.groq_api_key:
             raise ValueError("LLM_PROVIDER=groq but GROQ_API_KEY is empty in backend/.env")
         found = _per_key(settings, client, "groq_api_key", _groq)
-        return found[0] if len(found) == 1 else FallbackProvider(found)
+        return found[0] if len(found) == 1 else FallbackProvider(found, first_reply_seconds=settings.llm_first_reply_seconds)
     if choice == "openai_compat":
         if not (settings.openai_compat_base_url and settings.openai_compat_model):
             raise ValueError(
@@ -206,7 +262,7 @@ def build_provider(settings: Settings, client: httpx.AsyncClient) -> LLMProvider
         return DemoProvider()
     if len(available) == 1:
         return available[0]
-    return FallbackProvider(available)
+    return FallbackProvider(available, first_reply_seconds=settings.llm_first_reply_seconds)
 
 
 __all__ = [

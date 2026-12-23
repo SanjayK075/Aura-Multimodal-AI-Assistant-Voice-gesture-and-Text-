@@ -93,9 +93,9 @@ describe("working with panels", () => {
     const a = store.addPanel(answer("A"), "t1");
     const b = store.addPanel(answer("B"), "t2");
     store.movePanel(a, 100, 50);
-    expect(useStore.getState().panels[0]).toMatchObject({ x: 120, y: 122 });
+    expect(useStore.getState().panels[0]).toMatchObject({ x: 120, y: 132 });
     store.movePanel(a, -99999, -99999);
-    expect(useStore.getState().panels[0]).toMatchObject({ x: 120 - 440, y: 56 });
+    expect(useStore.getState().panels[0]).toMatchObject({ x: 120 - 440, y: 66 });
 
     store.setPanelScale(a, 99);
     expect(useStore.getState().panels[0]!.scale).toBe(1.8);

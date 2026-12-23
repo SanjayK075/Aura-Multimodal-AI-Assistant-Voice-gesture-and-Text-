@@ -16,6 +16,18 @@ export interface LabelPosition {
   visible: boolean;
 }
 
+/** The camera's vertical field of view and its distance from the globe's centre. */
+export const CAMERA_FOV = 35;
+export function cameraDistance(width: number, height: number): number {
+  // In a tall, narrow window pull the camera back so the globe still fits.
+  return 6.1 * Math.max(1, 0.95 / (width / Math.max(1, height)));
+}
+
+/** How many screen pixels one world unit covers at the globe's centre. The globe's radius is one unit. */
+export function pixelsPerUnit(width: number, height: number): number {
+  return height / (2 * Math.tan(((CAMERA_FOV / 2) * Math.PI) / 180) * cameraDistance(width, height));
+}
+
 /** Where the globe sits in the view: offset (world units) and size multiplier. */
 export interface GlobeLayout {
   x: number;
@@ -35,6 +47,8 @@ export const globeControl = {
   lastInput: -Infinity,
   /** The layout the scene is easing towards; pages set it with setLayout. */
   layout: { ...DEFAULT_LAYOUT } as GlobeLayout,
+  /** True while something other than the idle drift is moving, so the scene draws at full speed. */
+  moving: true,
   /** Extra spin speed (radians a second) added while idle or on the home page. */
   drift: 0.05,
   /** Screen positions of marker labels, written by the scene, read by the label layer. */

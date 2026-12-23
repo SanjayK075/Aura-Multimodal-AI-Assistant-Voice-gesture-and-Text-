@@ -447,10 +447,9 @@ async def test_fallback_moves_on_when_first_provider_is_rate_limited():
     assert (provider.name, provider.model) == ("groq", "groq-model")  # reports who actually answered
 
 
-@pytest.mark.parametrize("kind", ["blocked", "bad_request"])
-async def test_fallback_does_not_retry_requests_that_would_fail_anywhere(kind):
+async def test_fallback_does_not_take_a_refused_question_elsewhere():
     second = Scripted("groq", "never used")
-    provider = FallbackProvider([Scripted("gemini", LLMError("no", kind=kind)), second])
+    provider = FallbackProvider([Scripted("gemini", LLMError("no", kind="blocked")), second])
     with pytest.raises(LLMError):
         await collect(provider, [ChatMessage("user", "q")])
     assert second.calls == 0

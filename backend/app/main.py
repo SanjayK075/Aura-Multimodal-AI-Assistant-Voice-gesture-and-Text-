@@ -19,28 +19,32 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import uuid
 import asyncio
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError, TimeoutError as PoolTimeout
 from starlette.concurrency import run_in_threadpool
 
 from . import __version__, offline
 from . import tools as tool_registry
 from .agent import build_system_prompt, run_agent
 from .agent.confirm import Confirmations
+from .agent.loop import AgentEvent
 from .agent.planner import PlanningError, run_planned
 from .agent.routing import is_quick, needs_plan, select_tools
 from .config import Settings, get_settings
 from .db import Database
 from .llm import build_fast_provider, build_provider
 from .llm.base import ChatMessage, LLMError, LLMProvider
+from .llm.demo import DemoProvider, route as keyword_route
 from .ratelimit import RateLimiter
 from .schemas import ChatRequest, ConfirmRequest, MemoryIn
 from .tools.geo import geocode
@@ -84,6 +88,60 @@ def history_rows_tools(rows: list[dict[str, Any]]) -> list[list[dict[str, Any]]]
     return [(row.get("meta") or {}).get("tools") or [] for row in rows[-4:] if row["role"] == "assistant"]
 
 
+class Storage:
+    """Database calls that chat can live without.
+
+    History and memories are nice to have; the answer is the point. When the
+    database is asleep or unreachable these return a default instead of failing,
+    and for half a minute after a failure they don't even try, so each message
+    doesn't sit through the same connection timeout again.
+    """
+
+    PAUSE_SECONDS = 30.0
+
+    def __init__(self) -> None:
+        self._down_until = 0.0
+
+    async def attempt(self, default: Any, call: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        if time.monotonic() < self._down_until:
+            return default
+        try:
+            return await run_in_threadpool(call, *args, **kwargs)
+        except SQLAlchemyError as error:
+            log.warning("database unavailable (%s): %s", getattr(call, "__name__", "query"), str(error).splitlines()[0])
+            if isinstance(error, (OperationalError, InterfaceError, PoolTimeout)):  # no connection, rather than one bad query
+                self._down_until = time.monotonic() + self.PAUSE_SECONDS
+            return default
+
+
+class Writer:
+    """Saves things in order in the background, so the reply never waits for the database."""
+
+    def __init__(self, storage: Storage) -> None:
+        self._storage = storage
+        self._last: asyncio.Task[Any] | None = None
+
+    def add(self, call: Callable[..., Any], *args: Any, **kwargs: Any) -> asyncio.Task[Any]:
+        previous = self._last
+
+        async def write() -> Any:
+            if previous is not None:
+                await previous
+            return await self._storage.attempt(None, call, *args, **kwargs)
+
+        self._last = asyncio.create_task(write())
+        return self._last
+
+    async def finish(self) -> None:
+        if self._last is not None:
+            await asyncio.shield(self._last)
+
+
+async def _warm_database(storage: Storage, db: Database) -> None:
+    """Wake a sleeping hosted database and create its tables while the first page loads."""
+    await storage.attempt(None, db.prepare)
+
+
 def create_app(
     settings: Settings | None = None,
     provider: LLMProvider | None = None,
@@ -124,12 +182,18 @@ def create_app(
         app.state.db = database or Database(settings.sqlalchemy_url)
         app.state.chat_limiter = RateLimiter(settings.rate_limit_per_minute)
         app.state.confirmations = Confirmations(settings.confirm_timeout_seconds)
+        app.state.storage = Storage()
+        app.state.pending = {}
+        warming = asyncio.create_task(_warm_database(app.state.storage, app.state.db))
         log.info("LLM provider: %s (%s)", llm.name, llm.model)
         if fast_llm is not None:
             log.info("Fast model for quick questions: %s", settings.groq_fast_model)
         try:
             yield
         finally:
+            warming.cancel()
+            if app.state.pending:  # let messages still being saved reach the database
+                await asyncio.wait(list(app.state.pending.values()), timeout=8)
             for client in owned:
                 await client.aclose()
             if database is None:
@@ -143,6 +207,7 @@ def create_app(
         allow_origins=["*"] if "*" in origins else origins,
         allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-Client-Id"],
+        max_age=7200,  # let browsers skip the extra permission check before every request
     )
 
     # ---- helpers ----------------------------------------------------------
@@ -171,7 +236,7 @@ def create_app(
     async def root() -> dict[str, str]:
         return {"name": "Aura API", "version": __version__, "docs": "/docs", "health": "/api/health"}
 
-    @app.get("/api/health")
+    @app.api_route("/api/health", methods=["GET", "HEAD"])
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
@@ -211,14 +276,24 @@ def create_app(
         prefs = UserPrefs(**body.prefs.model_dump())
         ctx = tool_context(request, prefs)
 
-        memory_rows = await run_in_threadpool(db.list_memories, cid, "", 15)
-        memories = [m["text"] for m in memory_rows]
-        conversation_id = await run_in_threadpool(
-            db.ensure_conversation, cid, body.conversation_id, body.message[:80]
+        storage: Storage = request.app.state.storage
+        pending: dict[str, asyncio.Task[Any]] = request.app.state.pending
+        if body.conversation_id in pending:  # the previous answer is still being saved
+            await asyncio.wait([pending[body.conversation_id]], timeout=5)
+
+        async def load_conversation() -> tuple[str, list[dict[str, Any]]]:
+            found = await storage.attempt(None, db.ensure_conversation, cid, body.conversation_id, body.message[:80])
+            if found is None:
+                return body.conversation_id or str(uuid.uuid4()), []
+            return found, await storage.attempt([], db.recent_messages, found, settings.history_messages)
+
+        memory_rows, (conversation_id, rows) = await asyncio.gather(
+            storage.attempt([], db.list_memories, cid, "", 15), load_conversation()
         )
-        rows = await run_in_threadpool(db.recent_messages, conversation_id, settings.history_messages)
+        memories = [m["text"] for m in memory_rows]
         history = history_to_messages(rows)
-        await run_in_threadpool(db.add_message, conversation_id, "user", body.message)
+        writer = Writer(storage)
+        writer.add(db.add_message, conversation_id, "user", body.message)
 
         run_id = uuid.uuid4().hex
         confirmations: Confirmations = request.app.state.confirmations
@@ -231,7 +306,7 @@ def create_app(
         if fast is not None and not planned and is_quick(body.message):
             llm = fast
 
-        async def events() -> AsyncIterator[Any]:
+        async def with_model() -> AsyncIterator[Any]:
             """Planner for multi-part requests, the plain loop for everything else."""
             if planned:
                 try:
@@ -245,11 +320,38 @@ def create_app(
                     return
                 except PlanningError as error:
                     log.info("planner declined (%s); using the plain loop", error)
+                except LLMError as error:
+                    if error.kind in ("rate_limit", "auth", "blocked"):
+                        raise  # the plain loop would hit the same wall
+                    log.info("planning failed (%s); using the plain loop", error)
             async for event in run_agent(
                 provider=llm, system=system, history=history, user_text=body.message, ctx=ctx,
                 tool_specs=specs, max_steps=settings.max_agent_steps,
                 confirmations=confirmations, run_id=run_id,
             ):
+                yield event
+
+        async def events() -> AsyncIterator[Any]:
+            """The normal answer or, when no model can be reached, the live data without one."""
+            shown = False
+            try:
+                async for event in with_model():
+                    shown = shown or event.type != "status"
+                    yield event
+                return
+            except LLMError as error:
+                if shown or error.kind == "blocked" or keyword_route(body.message, {}) is None:
+                    raise
+                log.warning("no model available (%s); answering with the keyword router", error)
+                reason = "have hit their free limit" if error.kind == "rate_limit" else "can't be reached right now"
+            note = f" (The AI models {reason}, so this is the live data on its own.)"
+            async for event in run_agent(
+                provider=DemoProvider(word_delay=0), system="", history=[], user_text=body.message, ctx=ctx,
+                tool_specs=tool_registry.specs(), max_steps=1, confirmations=confirmations, run_id=run_id,
+            ):
+                if event.type == "done":
+                    yield AgentEvent("delta", {"text": note})
+                    event.data["text"] += note
                 yield event
 
         async def stream() -> AsyncIterator[str]:
@@ -262,7 +364,7 @@ def create_app(
                     data = event.data
                     if event.type == "plan":
                         run_state["plan"] = {k: v for k, v in data.items() if k != "run_id"}
-                        await run_in_threadpool(db.save_run, cid, run_state)
+                        writer.add(db.save_run, cid, dict(run_state))
                     elif event.type == "step":
                         by_id = {x["id"]: x for x in run_state["steps"]}
                         by_id[data["id"]] = data
@@ -276,7 +378,7 @@ def create_app(
                                     "source_url": data.get("source_url"),
                                 }
                             )
-                        await run_in_threadpool(
+                        writer.add(
                             db.log_tool_call,
                             client_id=cid,
                             conversation_id=conversation_id,
@@ -289,7 +391,7 @@ def create_app(
                             cached=bool(data.get("cached")),
                         )
                     elif event.type == "done":
-                        message_id = await run_in_threadpool(
+                        message_id = await writer.add(
                             db.add_message,
                             conversation_id,
                             "assistant",
@@ -313,8 +415,9 @@ def create_app(
                             run_state.update(status="done", answer=data["text"], steps=data["trace"]["steps"],
                                              meta={"latency_ms": data["latency_ms"], "timings": data["timings"],
                                                    "usage": data["usage"], "provider": data["provider"]})
-                            await run_in_threadpool(db.save_run, cid, run_state)
+                            writer.add(db.save_run, cid, dict(run_state))
                     yield sse(event.type, data)
+                await writer.finish()
             except asyncio.CancelledError:
                 confirmations.cancel_run(run_id)
                 raise
@@ -326,12 +429,19 @@ def create_app(
                 )
                 if run_state["plan"]:
                     run_state["status"] = "error"
-                    await run_in_threadpool(db.save_run, cid, run_state)
+                    writer.add(db.save_run, cid, dict(run_state))
             except Exception:  # never leave the client hanging on an open stream
                 log.exception("chat stream failed")
                 yield sse(
                     "error",
                     {"message": "Something went wrong on the server. Try again.", "kind": "server"},
+                )
+            finally:
+                # Keep saving even if the browser has gone; the next message waits for it.
+                saving = asyncio.ensure_future(writer.finish())
+                pending[conversation_id] = saving
+                saving.add_done_callback(
+                    lambda task: pending.pop(conversation_id, None) if pending.get(conversation_id) is task else None
                 )
 
         return StreamingResponse(
@@ -450,6 +560,13 @@ def create_app(
         # One error shape for the frontend: {"message": "..."}
         return JSONResponse(
             {"message": str(exc.detail)}, status_code=exc.status_code, headers=exc.headers
+        )
+
+    @app.exception_handler(SQLAlchemyError)
+    async def database_error(request: Request, exc: SQLAlchemyError) -> JSONResponse:
+        log.warning("database unavailable: %s", str(exc).splitlines()[0])
+        return JSONResponse(
+            {"message": "Your history and notes can't be reached right now. Try again in a minute."}, status_code=503
         )
 
     @app.exception_handler(RequestValidationError)

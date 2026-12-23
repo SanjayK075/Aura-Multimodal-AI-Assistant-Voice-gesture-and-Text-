@@ -9,6 +9,7 @@ import { api, ApiError, type ToolResponse } from "../../lib/api";
 import { PAGE_ICONS } from "../pageIcons";
 import { pageById, type PageId } from "../../lib/router";
 import type { PanelData } from "../../store/types";
+import { useStore } from "../../store/useStore";
 import { AirBody } from "../panels/AirBody";
 import { AnswerBody } from "../panels/AnswerBody";
 import { GithubBody } from "../panels/GithubBody";
@@ -94,6 +95,37 @@ export function SourceNote({ data }: { data: { source?: string | null; source_ur
   );
 }
 
+/** The last good answers, kept in the browser so a page has something to show while the server wakes. */
+const SAVED_KEY = "aura.tools";
+const SAVED_FOR_MS = 6 * 3600_000;
+const SAVED_MAX = 12;
+type Saved = Record<string, { at: number; response: ToolResponse }>;
+
+function readSaved(): Saved {
+  try {
+    return (JSON.parse(localStorage.getItem(SAVED_KEY) ?? "{}") as Saved) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function recall(id: string): ToolResponse | null {
+  const entry = readSaved()[id];
+  return entry && Date.now() - entry.at < SAVED_FOR_MS ? entry.response : null;
+}
+
+function keep(id: string, response: ToolResponse): void {
+  try {
+    if (JSON.stringify(response).length > 60_000) return; // orbit lists are too big to be worth it
+    const newest = Object.entries({ ...readSaved(), [id]: { at: Date.now(), response } })
+      .sort((a, b) => b[1].at - a[1].at)
+      .slice(0, SAVED_MAX);
+    localStorage.setItem(SAVED_KEY, JSON.stringify(Object.fromEntries(newest)));
+  } catch {
+    // Storage is full or blocked. Nothing depends on this.
+  }
+}
+
 export interface ToolState {
   response: ToolResponse | null;
   loading: boolean;
@@ -106,7 +138,13 @@ export interface ToolState {
  * Pass null to wait (for example until a city has been typed).
  */
 export function useTool(name: string, params: Record<string, string | number | undefined> | null): ToolState {
-  const [state, setState] = useState<Omit<ToolState, "reload">>({ response: null, loading: params !== null, error: null });
+  const units = useStore((s) => s.settings.units);
+  const region = useStore((s) => s.settings.newsRegion);
+  const [state, setState] = useState<Omit<ToolState, "reload">>(() => ({
+    response: params ? recall(`${name}|${JSON.stringify(params)}|${units}|${region}`) : null,
+    loading: params !== null,
+    error: null,
+  }));
   const [tick, setTick] = useState(0);
   const key = useMemo(() => (params ? JSON.stringify(params) : null), [params]);
   const latest = useRef(params);
@@ -117,17 +155,39 @@ export function useTool(name: string, params: Record<string, string | number | u
       setState({ response: null, loading: false, error: null });
       return;
     }
+    const id = `${name}|${key}|${units}|${region}`;
+    const saved = recall(id);
     const controller = new AbortController();
-    setState((previous) => ({ ...previous, loading: true, error: null }));
+    setState((previous) => ({ response: saved ?? previous.response, loading: true, error: null }));
     api
       .tool(name, latest.current ?? {}, controller.signal)
-      .then((response) => setState({ response, loading: false, error: null }))
+      .then((response) => {
+        keep(id, response);
+        setState({ response, loading: false, error: null });
+      })
       .catch((error: unknown) => {
         if ((error as Error).name === "AbortError") return;
+        if (saved) {
+          setState({ response: saved, loading: false, error: null }); // a few hours old beats an error message
+          return;
+        }
+        // The server is still waking. Keep the loading look; the effect below asks again.
+        const waking = error instanceof ApiError && error.status === 0 && useStore.getState().connection === "connecting";
+        if (waking) return;
         setState({ response: null, loading: false, error: error instanceof ApiError ? error.message : "Couldn't load that." });
       });
     return () => controller.abort();
-  }, [name, key, tick]);
+  }, [name, key, tick, units, region]);
+
+  // Ask again as soon as the server is reachable, if it wasn't at first.
+  const connection = useStore((s) => s.connection);
+  const unanswered = useRef(false);
+  unanswered.current = key !== null && !state.response;
+  const before = useRef(connection);
+  useEffect(() => {
+    if (connection === "ready" && before.current !== "ready" && unanswered.current) setTick((t) => t + 1);
+    before.current = connection;
+  }, [connection]);
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
   return { ...state, reload };

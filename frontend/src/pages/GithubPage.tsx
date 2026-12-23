@@ -22,7 +22,7 @@ export function GithubPage() {
     <PageShell id="github" actions={<SearchField value={user} onSubmit={(v) => { setUser(v); setRepo(null); }} placeholder="GitHub username" label="GitHub username" />}>
       {!user ? (
         <Card>
-          <p>Enter a GitHub username above, or save yours in Settings so this page and the voice command "show my repositories" know who you are.</p>
+          <p>Enter a GitHub username, or save yours in Settings so this page and the voice command "show my repositories" know who you are.</p>
         </Card>
       ) : (
         <div className="grid two">

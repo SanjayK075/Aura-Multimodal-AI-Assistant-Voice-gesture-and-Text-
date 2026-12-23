@@ -281,12 +281,12 @@ describe("panel layout", () => {
     expect(panelRows(laptop)).toBe(1);
     expect(panelRows(tall)).toBe(2);
     expect(panelSlots(laptop, 380)).toEqual([
-      { x: 20, y: 72 },
-      { x: 1440 - 380 - 20, y: 72 },
+      { x: 20, y: 82 },
+      { x: 1440 - 380 - 20, y: 82 },
     ]);
     const slots = panelSlots(tall, 380);
     expect(slots).toHaveLength(4);
-    expect(slots[2]!.y).toBe(72 + panelMaxHeight(tall) + 16);
+    expect(slots[2]!.y).toBe(82 + panelMaxHeight(tall) + 16);
   });
 
   it("never lets a slotted panel run under the dock", () => {
@@ -299,8 +299,8 @@ describe("panel layout", () => {
   it("fills the slots beside the globe, then cascades from the top centre", () => {
     const placed: { x: number; y: number }[] = [];
     for (let i = 0; i < 5; i++) placed.push(placePanel(laptop, 380, placed));
-    expect(placed[0]).toEqual({ x: 20, y: 72 });
-    expect(placed[1]).toEqual({ x: 1040, y: 72 });
+    expect(placed[0]).toEqual({ x: 20, y: 82 });
+    expect(placed[1]).toEqual({ x: 1040, y: 82 });
     expect(placed[2]!.x).toBeCloseTo((1440 - 380) / 2);
     expect(placed[3]).toEqual({ x: placed[2]!.x + 32, y: placed[2]!.y + 32 });
     expect(new Set(placed.map((p) => `${p.x},${p.y}`)).size).toBe(5); // nothing lands exactly on another
@@ -324,7 +324,7 @@ describe("panel layout", () => {
 
   it("still returns usable values on a very small screen", () => {
     const phone = { width: 360, height: 640 };
-    expect(placePanel(phone, 380, [])).toEqual({ x: 20, y: 72 });
+    expect(placePanel(phone, 380, [])).toEqual({ x: 20, y: 82 });
     expect(panelMaxHeight(phone)).toBeGreaterThanOrEqual(240);
   });
 });

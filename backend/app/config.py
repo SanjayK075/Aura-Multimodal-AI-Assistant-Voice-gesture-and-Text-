@@ -43,7 +43,10 @@ class Settings(BaseSettings):
     openai_compat_api_key: str = ""
     openai_compat_model: str = ""
 
-    llm_timeout_seconds: float = 60.0
+    # Longest silence allowed from a model before giving up on it.
+    llm_timeout_seconds: float = 40.0
+    # With several providers, how long the first may stay silent before the next one is asked.
+    llm_first_reply_seconds: float = 12.0
     # Includes the model's hidden reasoning tokens, so keep some headroom.
     llm_max_output_tokens: int = 4096
     max_agent_steps: int = 5

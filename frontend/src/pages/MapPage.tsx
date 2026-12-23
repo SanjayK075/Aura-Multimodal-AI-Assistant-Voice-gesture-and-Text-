@@ -125,7 +125,7 @@ export function MapPage() {
     if (!map) return;
     const maplibre = await import("maplibre-gl");
     markerRef.current?.remove();
-    markerRef.current = new maplibre.Marker({ color: "#ff7a59" }).setLngLat([lon, lat]).setPopup(new maplibre.Popup({ offset: 24 }).setText(name)).addTo(map);
+    markerRef.current = new maplibre.Marker({ color: "#ff6b2c" }).setLngLat([lon, lat]).setPopup(new maplibre.Popup({ offset: 24 }).setText(name)).addTo(map);
     map.flyTo({ center: [lon, lat], zoom: zoomLevel, duration: 3200, essential: true, curve: 1.6 });
     setStatus(`Flying to ${name}…`);
   };

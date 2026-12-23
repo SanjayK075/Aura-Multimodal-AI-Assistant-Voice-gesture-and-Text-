@@ -171,4 +171,13 @@ For a request with several parts, `agent/planner.py` asks the model for a struct
 
 ## Look and feel
 
-A dark wine-brown ground, bone-coloured text, an amber accent for the hologram and primary actions, and coral for markers and presses, set in Bricolage Grotesque. The globe reads its colours from the `--holo-rgb` and `--atmos-rgb` CSS variables, so the whole interface changes with one edit in `styles/app.css`.
+"Colour split": a tangerine panel on the left carries each page's title, the content sits on open sky, and navy is used for text and for the two space pages (Earth Watch and Satellites), where satellites and city lights need a dark sky. Titles are set in Archivo at a condensed width, everything else in Hanken Grotesk. Colours are variables at the top of `styles/app.css`; `App.tsx` sets `data-page` and `data-sky` on the root element, which decide the panel's width and the backdrop. Pages place the globe with `useGlobeStage({ frame })`, as fractions of the window.
+
+## Staying up when things fail
+
+- **A model hits its limit, hangs, or sends nothing:** `FallbackProvider` moves to the next key or provider. Each key rests separately: for as long as the provider asks after a busy minute, an hour once a daily allowance is gone, ten minutes for a bad key or model name. A provider that is silent for 12 seconds is abandoned only if a healthy one is waiting.
+- **Every model is out:** questions about live data (weather, news, GitHub and so on) are answered by the keyword router, with a note saying so.
+- **The database is asleep or down:** the server still starts, and chat still answers. History and memories return when it does. Saves run in the background, in order, and finish before shutdown.
+- **The server is asleep:** the page connects early, keeps a question asked meanwhile, and shows the last saved weather and picture until fresh data arrives.
+- **Part of the page breaks:** error boundaries contain it, and the globe is redrawn if the browser takes the graphics chip away.
+- **A slow computer:** Home is the only page in the first download, the globe draws 30 frames a second when only drifting, and its resolution steps down if frames run late.

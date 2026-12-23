@@ -38,6 +38,8 @@ from .followups import suggest
 
 MAX_MODEL_RETRIES = 2
 MAX_RETRY_WAIT_SECONDS = 8.0
+# Once this much time has gone, report the problem instead of trying again.
+RETRY_WINDOW_SECONDS = 20.0
 
 ToolRunner = Callable[[str, Any, ToolContext], Awaitable[tuple[ToolResult, dict[str, Any]]]]
 
@@ -64,6 +66,7 @@ async def _model_turn(
     worth it when the wait is short; otherwise the error is raised.
     """
     attempt = 0
+    started = time.monotonic()
     while True:
         emitted = False
         try:
@@ -79,6 +82,7 @@ async def _model_turn(
                 or not error.retryable
                 or attempt > MAX_MODEL_RETRIES
                 or wait > MAX_RETRY_WAIT_SECONDS
+                or time.monotonic() - started > RETRY_WINDOW_SECONDS
             ):
                 raise
             await sleep(wait)
@@ -161,16 +165,22 @@ async def run_agent(
 
         turn: ChatMessage | None = None
         streamed = False
-        async for event in _model_turn(provider, system, messages, offered, context, sleep):
-            if isinstance(event, TextDelta):
-                if not streamed:
-                    streamed = True
-                    yield AgentEvent("status", {"state": "answering"})
-                yield AgentEvent("delta", {"text": event.text})
-            elif isinstance(event, TurnEnd):
-                turn = event.message
-                for key in usage:
-                    usage[key] += int(event.usage.get(key) or 0)
+        try:
+            async for event in _model_turn(provider, system, messages, offered, context, sleep):
+                if isinstance(event, TextDelta):
+                    if not streamed:
+                        streamed = True
+                        yield AgentEvent("status", {"state": "answering"})
+                    yield AgentEvent("delta", {"text": event.text})
+                elif isinstance(event, TurnEnd):
+                    turn = event.message
+                    for key in usage:
+                        usage[key] += int(event.usage.get(key) or 0)
+        except LLMError:
+            # The data is already in hand; only the model's wording of it is missing.
+            if streamed or not any(run["ok"] for run in tool_runs):
+                raise
+            break
         if turn is None:
             raise LLMError("The model ended its reply unexpectedly.", kind="server")
         messages.append(turn)

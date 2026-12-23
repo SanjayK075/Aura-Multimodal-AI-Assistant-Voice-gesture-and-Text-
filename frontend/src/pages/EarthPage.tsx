@@ -18,11 +18,11 @@ const STYLES: { value: Settings["earthStyle"]; label: string }[] = [
 const STYLE_NOTES: Record<Settings["earthStyle"], string> = {
   satellite: "NASA's Blue Marble photograph, lit by the real position of the Sun, with city lights on the night side.",
   night: "The Earth at night: every glow is a city, a highway or a gas flare.",
-  hologram: "Line-drawn coastlines with a scanning band, in amber phosphor.",
+  hologram: "Line-drawn coastlines with a scanning band, in glowing sky blue.",
 };
 
 export function EarthPage() {
-  useGlobeStage({ side: "right" }, {}, 0.03);
+  useGlobeStage({ frame: { centre: 0.7, height: 0.4, width: 0.23 } }, {}, 0.03);
   const style = useStore((s) => s.settings.earthStyle);
   const layers = useEarthLayers();
   const [now, setNow] = useState(() => new Date());

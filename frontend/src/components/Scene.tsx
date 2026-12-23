@@ -11,23 +11,25 @@
  * Built with three.js through react-three-fiber.
  */
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import type { Topology } from "topojson-specification";
 import landTopology from "world-atlas/land-110m.json";
 
 import { angleDelta, graticuleSegments, landSegments, latLonToVec3 } from "../lib/geo";
-import { DEFAULT_LAYOUT, globeControl } from "../lib/globeControl";
+import { CAMERA_FOV, cameraDistance, DEFAULT_LAYOUT, globeControl, pixelsPerUnit } from "../lib/globeControl";
 import { positionsAt } from "../lib/orbits";
+import { SHARPNESS, SharpnessGovernor, targetFps } from "../lib/pace";
 import { subsolarPoint } from "../lib/sun";
 import { useEarthLayers } from "../store/earthLayers";
 import { globePointsOf, useStore } from "../store/useStore";
 import type { GeoPoint, Settings } from "../store/types";
 
-// Hologram lines are amber phosphor; markers are coral so they stand out on land, sea and wireframe.
-const HOLO = "#f2b45a";
-const MARK = "#ff7a59";
-const BONE = "#efe3d0";
+// Hologram lines are sky blue; markers are tangerine so they stand out on land, sea and wireframe.
+const HOLO = "#8fd0f5";
+const MARK = "#ff6b2c";
+const BONE = "#eaf6ff";
+const NAVY = "#0d2436";
 const OUT = new THREE.Vector3(0, 0, 1);
 const TEXTURE_BASE = `${import.meta.env.BASE_URL}textures/`;
 
@@ -94,7 +96,18 @@ interface EarthTextures {
   water: THREE.Texture;
 }
 
-/** Loads the Earth images once. Resolves to null if they can't be loaded (the globe then falls back to lines). */
+/** Stands in for an image that hasn't arrived yet. */
+function blank(): THREE.Texture {
+  const texture = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * Loads the Earth images once: the daytime photograph first, so the globe appears
+ * as soon as possible, then the city lights and the map of where water shines.
+ * Null until the first arrives, or if it can't be loaded (the globe is then drawn in lines).
+ */
 function useEarthTextures(enabled: boolean): EarthTextures | null {
   const gl = useThree((s) => s.gl);
   const [textures, setTextures] = useState<EarthTextures | null>(null);
@@ -116,13 +129,19 @@ function useEarthTextures(enabled: boolean): EarthTextures | null {
           reject,
         );
       });
-    Promise.all([load("earth-blue-marble.jpg", true), load("earth-night.jpg", true), load("earth-water.png", false)])
-      .then(([day, night, water]) => !cancelled && setTextures({ day, night, water }))
-      .catch(() => undefined);
+    void (async () => {
+      const day = await load("earth-day.webp", true);
+      if (cancelled) return;
+      const early = { day, night: blank(), water: blank() };
+      setTextures(early);
+      const [night, water] = await Promise.all([load("earth-lights.webp", true), load("earth-sea.webp", false)]);
+      setTextures({ day, night, water });
+    })().catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [enabled, textures, gl]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once started, loading runs to the end
+  }, [enabled, gl]);
   return textures;
 }
 
@@ -161,19 +180,20 @@ const EARTH_FRAGMENT = `
     vec3 day = texture2D(dayMap, vUv).rgb;
     vec3 night = texture2D(nightMap, vUv).rgb;
     vec3 dayLit = day * (0.55 + 0.6 * max(d, 0.0) * (showTerminator > 0.5 ? 1.0 : 0.0) + (showTerminator > 0.5 ? 0.0 : 0.45));
-    vec3 nightLit = night * 1.7 + day * 0.085;
+    vec3 nightLit = night * 1.5 + day * 0.03;
     vec3 colour = mix(nightLit, dayLit, dayMix);
-    if (nightOnly > 0.5) colour = night * 1.9 + day * 0.07;
+    if (nightOnly > 0.5) colour = night * 1.6 + day * 0.025;
     float twilight = smoothstep(-0.22, 0.0, d) * (1.0 - smoothstep(0.0, 0.2, d));
     colour += vec3(1.0, 0.42, 0.18) * twilight * 0.10 * showTerminator;
     vec3 nw = normalize(vWorldNormal);
     float water = texture2D(waterMap, vUv).r;
     vec3 reflected = reflect(-normalize(sunWorld), nw);
-    float glint = pow(max(dot(reflected, vec3(0.0, 0.0, 1.0)), 0.0), 36.0) * water * dayMix * 0.55;
+    float glint = pow(max(dot(reflected, vec3(0.0, 0.0, 1.0)), 0.0), 110.0) * water * dayMix * 0.10;
     float rim = pow(1.0 - max(dot(nw, vec3(0.0, 0.0, 1.0)), 0.0), 2.6);
     colour += glint * vec3(1.0, 0.97, 0.9);
-    colour += atmosphere * rim * (0.35 + 0.65 * dayMix) * 0.85;
+    colour += atmosphere * rim * (0.2 + 0.8 * dayMix) * 0.4;
     gl_FragColor = vec4(colour, 1.0);
+    #include <colorspace_fragment>
   }`;
 
 /** Clouds that drift slowly: layered noise, thresholded into patches. */
@@ -302,9 +322,9 @@ function HologramBody() {
 }
 
 /** Three thin rings tilted at different angles, turning slowly: the Iron-Man-hologram look. */
-function Rings() {
+function Rings({ night }: { night: boolean }) {
   const group = useRef<THREE.Group>(null);
-  const color = useMemo(() => themeColor("--holo-rgb", HOLO), []);
+  const color = night ? HOLO : NAVY; // the rings reach past the planet, so they follow the backdrop
   useFrame((_, delta) => {
     if (!group.current || reducedMotion) return;
     group.current.children.forEach((child, i) => {
@@ -341,7 +361,7 @@ function Wireframe({ land, grid, bright }: { land: THREE.BufferGeometry; grid: T
     <>
       <mesh>
         <sphereGeometry args={[0.998, 64, 48]} />
-        <meshBasicMaterial color="#150d12" />
+        <meshBasicMaterial color="#0b2031" />
       </mesh>
       <lineSegments geometry={grid}>
         <lineBasicMaterial color={HOLO} transparent opacity={bright ? 0.16 : 0.1} />
@@ -461,7 +481,7 @@ function PinMarker() {
 
 // ---- the globe -----------------------------------------------------------------------
 
-function Globe({ points }: { points: GeoPoint[] }) {
+function Globe({ points, night }: { points: GeoPoint[]; night: boolean }) {
   const group = useRef<THREE.Group>(null);
   const { camera, size } = useThree();
   const style = useStore((s) => s.settings.earthStyle);
@@ -478,10 +498,8 @@ function Globe({ points }: { points: GeoPoint[] }) {
   const centre = useMemo(() => new THREE.Vector3(), []);
   const placed = useRef({ x: DEFAULT_LAYOUT.x, y: DEFAULT_LAYOUT.y, scale: 1 });
 
-  // In a tall, narrow window pull the camera back so the globe still fits.
   useEffect(() => {
-    const aspect = size.width / Math.max(1, size.height);
-    camera.position.z = 6.1 * Math.max(1, 0.95 / aspect);
+    camera.position.z = cameraDistance(size.width, size.height);
     camera.updateProjectionMatrix();
   }, [camera, size]);
 
@@ -507,9 +525,17 @@ function Globe({ points }: { points: GeoPoint[] }) {
     placed.current.x += (want.x - placed.current.x) * k;
     placed.current.y += (want.y - placed.current.y) * k;
     placed.current.scale += (want.scale - placed.current.scale) * k;
-    g.position.set(placed.current.x, placed.current.y, 0);
+    g.position.set(0, placed.current.y, 0);
+    // Move sideways by sliding the picture, not the globe: an off-centre sphere would look stretched.
+    const slide = -placed.current.x * pixelsPerUnit(size.width, size.height);
+    (camera as THREE.PerspectiveCamera).setViewOffset(size.width, size.height, slide, 0, size.width, size.height);
     const scale = g.scale.x + (control.zoom * placed.current.scale - g.scale.x) * Math.min(1, delta * 8);
     g.scale.setScalar(scale);
+    control.moving =
+      control.target !== null ||
+      performance.now() - control.lastInput < 1500 ||
+      Math.abs(want.x - placed.current.x) + Math.abs(want.y - placed.current.y) > 0.002 ||
+      Math.abs(control.zoom * placed.current.scale - scale) > 0.002;
 
     // Work out where each marker's label belongs on screen, and whether it's on the near side.
     g.updateWorldMatrix(true, false);
@@ -527,7 +553,7 @@ function Globe({ points }: { points: GeoPoint[] }) {
   });
 
   return (
-    <group ref={group} position={[DEFAULT_LAYOUT.x, DEFAULT_LAYOUT.y, 0]}>
+    <group ref={group} position={[0, DEFAULT_LAYOUT.y, 0]}>
       {photo ? (
         <EarthSphere style={style} textures={textures!} />
       ) : (
@@ -541,9 +567,12 @@ function Globe({ points }: { points: GeoPoint[] }) {
       <mesh material={rim}>
         <sphereGeometry args={[1.001, 64, 48]} />
       </mesh>
-      <mesh material={atmosphere} scale={1.17}>
-        <sphereGeometry args={[1, 48, 32]} />
-      </mesh>
+      {/* The glow is light added to a dark sky; against a pale one it would show as a grey ring. */}
+      {night && (
+        <mesh material={atmosphere} scale={1.17}>
+          <sphereGeometry args={[1, 48, 32]} />
+        </mesh>
+      )}
       {points.map((point, index) => (
         <Marker key={`${point.lat},${point.lon},${index}`} point={point} />
       ))}
@@ -551,11 +580,63 @@ function Globe({ points }: { points: GeoPoint[] }) {
       <PinMarker />
       {rings && (
         <group rotation={[0, 0, 0]}>
-          <Rings />
+          <Rings night={night} />
         </group>
       )}
     </group>
   );
+}
+
+/**
+ * Decides when the globe redraws. Drawing flat out keeps a laptop's graphics chip
+ * busy and makes everything else stutter, so an Earth that is only drifting gets
+ * half as many frames, and a computer that can't keep up gets a less sharp picture.
+ */
+function Pace({ active }: { active: boolean }) {
+  const invalidate = useThree((s) => s.invalidate);
+  const setDpr = useThree((s) => s.setDpr);
+  const camera = useStore((s) => s.cameraOn);
+  const governor = useMemo(() => new SharpnessGovernor(), []);
+  useEffect(() => {
+    if (!active) return;
+    let request = 0;
+    let lastTick = performance.now();
+    let lastDraw = 0;
+    globeControl.moving = true;
+    const tick = (now: number) => {
+      if (governor.add(now - lastTick)) setDpr(Math.min(window.devicePixelRatio, SHARPNESS[governor.level]!));
+      lastTick = now;
+      if (now - lastDraw >= 1000 / targetFps({ moving: globeControl.moving, camera }) - 4) {
+        lastDraw = now;
+        invalidate();
+      }
+      request = requestAnimationFrame(tick);
+    };
+    request = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(request);
+  }, [active, camera, governor, invalidate, setDpr]);
+  return null;
+}
+
+/** Browsers take the graphics chip back now and then (sleep, a driver reset, too many tabs). Start the picture again. */
+function ContextGuard({ onLost }: { onLost: () => void }) {
+  const canvas = useThree((s) => s.gl.domElement);
+  useEffect(() => {
+    let timer = 0;
+    const lost = (event: Event) => {
+      event.preventDefault(); // asks the browser to give it back
+      timer = window.setTimeout(onLost, 2500);
+    };
+    const restored = () => window.clearTimeout(timer);
+    canvas.addEventListener("webglcontextlost", lost);
+    canvas.addEventListener("webglcontextrestored", restored);
+    return () => {
+      window.clearTimeout(timer);
+      canvas.removeEventListener("webglcontextlost", lost);
+      canvas.removeEventListener("webglcontextrestored", restored);
+    };
+  }, [canvas, onLost]);
+  return null;
 }
 
 function Stars() {
@@ -579,7 +660,7 @@ function Stars() {
   });
   return (
     <points ref={ref} geometry={geometry}>
-      <pointsMaterial color="#e8dccb" size={1.3} sizeAttenuation={false} transparent opacity={0.5} depthWrite={false} />
+      <pointsMaterial color="#dff1ff" size={1.3} sizeAttenuation={false} transparent opacity={0.5} depthWrite={false} />
     </points>
   );
 }
@@ -588,6 +669,7 @@ function Stars() {
 function GlobeLabels({ points }: { points: GeoPoint[] }) {
   const container = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (points.length === 0) return;
     let request = 0;
     const place = (element: HTMLElement | null, at: { x: number; y: number; visible: boolean } | undefined) => {
       if (!element) return;
@@ -622,13 +704,16 @@ function GlobeLabels({ points }: { points: GeoPoint[] }) {
 
 /**
  * The globe layer. `active` says whether the current page shows it; when it
- * doesn't, drawing stops entirely so other pages cost no graphics work.
+ * doesn't, drawing stops entirely so other pages cost no graphics work. `night`
+ * says the page has a dark sky behind it, which brings out the stars.
  */
-export function Scene({ active, interactive }: { active: boolean; interactive: boolean }) {
+export function Scene({ active, interactive, night }: { active: boolean; interactive: boolean; night: boolean }) {
   const panels = useStore((s) => s.panels);
   const focus = useStore((s) => s.globeFocus);
   const points = useMemo(() => globePointsOf(panels), [panels]);
   const drag = useRef<{ x: number; y: number } | null>(null);
+  const [life, setLife] = useState(0);
+  const restart = useCallback(() => setLife((n) => (n < 3 ? n + 1 : n)), []);
 
   useEffect(() => {
     if (focus) globeControl.faceTowards(focus.lat, focus.lon);
@@ -655,14 +740,17 @@ export function Scene({ active, interactive }: { active: boolean; interactive: b
       onWheel={(event) => interactive && globeControl.setZoom(globeControl.zoom * (1 - event.deltaY * 0.001))}
     >
       <Canvas
-        frameloop={active ? "always" : "never"}
-        dpr={[1, 1.75]}
-        camera={{ fov: 35, position: [0, 0, 6.1], near: 0.1, far: 200 }}
+        key={life}
+        frameloop={active ? "demand" : "never"}
+        dpr={[1, SHARPNESS[0]!]}
+        camera={{ fov: CAMERA_FOV, position: [0, 0, 6.1], near: 0.1, far: 200 }}
         gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
         fallback={<p className="scene-fallback">This browser can't draw the 3D globe. Everything else still works.</p>}
       >
-        <Stars />
-        <Globe points={points} />
+        <Pace active={active} />
+        <ContextGuard onLost={restart} />
+        {night && <Stars />}
+        <Globe points={points} night={night} />
       </Canvas>
       <GlobeLabels points={points} />
     </div>

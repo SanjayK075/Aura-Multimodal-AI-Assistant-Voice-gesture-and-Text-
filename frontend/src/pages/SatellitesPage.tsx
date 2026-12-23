@@ -18,7 +18,7 @@ const GROUPS = [
 ];
 
 export function SatellitesPage() {
-  useGlobeStage({ side: "right" }, {}, 0.01);
+  useGlobeStage({ frame: { centre: 0.79, height: 0.31, width: 0.155 } }, {}, 0.01);
   const defaultCity = useStore((s) => s.settings.defaultCity);
   const [group, setGroup] = useState("stations");
   const [city, setCity] = useState(defaultCity || "Chennai");
@@ -49,7 +49,7 @@ export function SatellitesPage() {
             </div>
             <p className="muted small">
               Each dot is a real satellite. Its position is calculated in your browser from orbital data (the SGP4 model), so it keeps moving without
-              asking the server. Amber dots are above your horizon.
+              asking the server. Orange dots are above your horizon.
             </p>
           </Card>
         </div>
