@@ -24,23 +24,21 @@ export interface PageDef {
   path: string;
   title: string;
   blurb: string;
-  /** Pages that put the 3D globe behind their content. */
-  globe: boolean;
   /** Voice words that open the page: "open the weather page". */
   say: string[];
 }
 
 export const PAGES: PageDef[] = [
-  { id: "home", path: "/", title: "Home", blurb: "Everything Aura can do, at a glance", globe: true, say: ["home", "home page", "start"] },
-  { id: "command", path: "/command", title: "Command", blurb: "Talk to Aura. Answers float over the globe", globe: true, say: ["command", "globe", "assistant", "command centre", "command center"] },
-  { id: "agent", path: "/agent", title: "Agent", blurb: "Multi-step planner with a live trace", globe: false, say: ["agent", "planner", "multi step agent", "agent trace"] },
-  { id: "weather", path: "/weather", title: "Weather & Air", blurb: "Forecast, hourly outlook and air quality", globe: false, say: ["weather", "air quality", "weather page", "air"] },
-  { id: "earth", path: "/earth", title: "Earth Watch", blurb: "Satellite Earth, city lights and day and night", globe: true, say: ["earth", "earth watch", "satellite view", "satellite earth"] },
-  { id: "satellites", path: "/satellites", title: "Satellites", blurb: "What is passing over you right now", globe: true, say: ["satellites", "satellite tracker", "starlink"] },
-  { id: "map", path: "/map", title: "Street Map", blurb: "Zoom from orbit down to street level", globe: false, say: ["map", "street map", "street view", "streets"] },
-  { id: "news", path: "/news", title: "News & Search", blurb: "Headlines and web search", globe: false, say: ["news", "search", "news page"] },
-  { id: "github", path: "/github", title: "GitHub", blurb: "Your repositories and open issues", globe: false, say: ["github", "repositories", "repos"] },
-  { id: "memory", path: "/memory", title: "Memory", blurb: "What Aura remembers about you", globe: false, say: ["memory", "memories", "remember"] },
+  { id: "home", path: "/", title: "Home", blurb: "Everything Aura can do, at a glance", say: ["home", "home page", "start"] },
+  { id: "command", path: "/command", title: "Command", blurb: "Talk to Aura. Answers open around it", say: ["command", "assistant", "command centre", "command center"] },
+  { id: "agent", path: "/agent", title: "Agent", blurb: "Multi-step planner with a live trace", say: ["agent", "planner", "multi step agent", "agent trace"] },
+  { id: "weather", path: "/weather", title: "Weather & Air", blurb: "Forecast, hourly outlook and air quality", say: ["weather", "air quality", "weather page", "air"] },
+  { id: "earth", path: "/earth", title: "Earth Watch", blurb: "Satellite Earth, city lights and day and night", say: ["earth", "globe", "earth watch", "satellite view", "satellite earth"] },
+  { id: "satellites", path: "/satellites", title: "Satellites", blurb: "What is passing over you right now", say: ["satellites", "satellite tracker", "starlink"] },
+  { id: "map", path: "/map", title: "Street Map", blurb: "Fly from orbit down to street level", say: ["map", "street map", "street view", "streets"] },
+  { id: "news", path: "/news", title: "News & Search", blurb: "Headlines and web search", say: ["news", "search", "news page"] },
+  { id: "github", path: "/github", title: "GitHub", blurb: "A year of commits, your repositories and issues", say: ["github", "repositories", "repos"] },
+  { id: "memory", path: "/memory", title: "Memory", blurb: "What Aura remembers about you", say: ["memory", "memories", "remember"] },
 ];
 
 const BY_ID = new Map(PAGES.map((page) => [page.id, page]));

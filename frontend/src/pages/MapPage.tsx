@@ -5,11 +5,14 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 
 import type { Map as MapLibreMap, Marker } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Card, PageShell, SearchField, Segmented } from "../components/page/kit";
 import { api } from "../lib/api";
 import { mapControl } from "../lib/mapControl";
 import { navigate } from "../lib/router";
+import { DIVE_MS, WIDE } from "../lib/stageLayout";
+import { feed } from "../scenes/feed";
 import { useStore } from "../store/useStore";
 
 type Look = "satellite" | "hybrid" | "streets";
@@ -51,14 +54,28 @@ function styleFor(look: Look) {
   return { version: 8 as const, sources: SOURCES, layers };
 }
 
+/** The city behind the page gets at least this long before the map takes over. */
+const SHOW_CITY_MS = 2200;
+
 const PRESETS = [
   { name: "VIT Vellore", lat: 12.9692, lon: 79.1559, zoom: 16.5 },
-  { name: "Marina Beach, Chennai", lat: 13.0500, lon: 80.2824, zoom: 15.5 },
+  { name: "Marina Beach, Chennai", lat: 13.05, lon: 80.2824, zoom: 15.5 },
   { name: "Taj Mahal", lat: 27.1751, lon: 78.0421, zoom: 17 },
   { name: "Times Square", lat: 40.758, lon: -73.9855, zoom: 17 },
 ];
 
+/** Starts afresh if the window crosses between the wide and narrow layouts, because the map lives in a different place in each. */
 export function MapPage() {
+  const [wide, setWide] = useState(() => window.innerWidth >= WIDE);
+  useEffect(() => {
+    const measure = () => setWide(window.innerWidth >= WIDE);
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+  return <StreetMap key={String(wide)} wide={wide} />;
+}
+
+function StreetMap({ wide }: { wide: boolean }) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const markerRef = useRef<Marker | null>(null);
@@ -66,11 +83,17 @@ export function MapPage() {
   const [status, setStatus] = useState("Loading the map…");
   const [zoom, setZoom] = useState(2);
   const [failed, setFailed] = useState<string | null>(null);
+  const [landed, setLanded] = useState(false);
   const city = useStore((s) => s.settings.defaultCity);
 
   useEffect(() => {
     let disposed = false;
     let map: MapLibreMap | null = null;
+    let dive = 0;
+    let land = 0;
+    let covering = 0;
+    const opened = performance.now();
+    feed.set({ mapReadyAt: null, covered: false });
     (async () => {
       try {
         const maplibre = await import("maplibre-gl");
@@ -87,7 +110,20 @@ export function MapPage() {
         map.addControl(new maplibre.NavigationControl({ visualizePitch: true }), "top-right");
         map.addControl(new maplibre.ScaleControl({ unit: "metric" }), "bottom-left");
         map.on("zoom", () => setZoom(Math.round((map!.getZoom() ?? 0) * 10) / 10));
-        map.on("load", () => setStatus("Drag to move, scroll or pinch to zoom."));
+        map.on("load", () => {
+          setStatus("Drag to move, scroll or pinch to zoom.");
+          if (!wide) {
+            setLanded(true); // the map sits further down the page here, so leave the city as it is
+            return;
+          }
+          // Let the city be seen, then dive into it and come out over the real map.
+          const wait = Math.max(0, SHOW_CITY_MS - (performance.now() - opened));
+          dive = window.setTimeout(() => feed.set({ mapReadyAt: performance.now() }), wait);
+          land = window.setTimeout(() => {
+            setLanded(true);
+            covering = window.setTimeout(() => feed.set({ covered: true }), 700); // no need to draw the city behind the map
+          }, wait + DIVE_MS);
+        });
         map.on("error", (event) => {
           const message = String((event as unknown as { error?: { message?: string } }).error?.message ?? "");
           if (/worker/i.test(message)) setFailed("The map's background worker couldn't start. Reload the page.");
@@ -106,11 +142,13 @@ export function MapPage() {
     })();
     return () => {
       disposed = true;
+      for (const timer of [dive, land, covering]) window.clearTimeout(timer);
+      feed.set({ mapReadyAt: null, covered: false });
       mapControl.register(null);
       map?.remove();
       mapRef.current = null;
     };
-  }, []);
+  }, [wide]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -125,7 +163,10 @@ export function MapPage() {
     if (!map) return;
     const maplibre = await import("maplibre-gl");
     markerRef.current?.remove();
-    markerRef.current = new maplibre.Marker({ color: "#ff6b2c" }).setLngLat([lon, lat]).setPopup(new maplibre.Popup({ offset: 24 }).setText(name)).addTo(map);
+    markerRef.current = new maplibre.Marker({ color: "#ff6b2c" })
+      .setLngLat([lon, lat])
+      .setPopup(new maplibre.Popup({ offset: 24 }).setText(name))
+      .addTo(map);
     map.flyTo({ center: [lon, lat], zoom: zoomLevel, duration: 3200, essential: true, curve: 1.6 });
     setStatus(`Flying to ${name}…`);
   };
@@ -140,53 +181,50 @@ export function MapPage() {
     }
   };
 
+  // Wide windows give the map everything beside the column, so it can't live inside the column.
+  const picture = (
+    <div className="map-frame" data-landed={landed}>
+      <div ref={container} className="map" data-testid="map" />
+      <span className="map-zoom" aria-live="polite">
+        zoom {zoom}
+      </span>
+    </div>
+  );
   return (
-    <PageShell
-      id="map"
-      wide
-      actions={<SearchField onSubmit={search} placeholder="Fly to a place" label="Place" />}
-    >
-      <div className="map-layout">
-        <div className="map-frame">
-          {failed ? <p className="problem">{failed}</p> : <div ref={container} className="map" data-testid="map" />}
-          <span className="map-zoom" aria-live="polite">
-            zoom {zoom}
-          </span>
-        </div>
-        <div className="map-side">
-          <Card title="Layers">
-            <Segmented
-              label="Map look"
-              value={look}
-              onChange={setLook}
-              options={[
-                { value: "satellite", label: "Satellite" },
-                { value: "hybrid", label: "With labels" },
-                { value: "streets", label: "Streets" },
-              ]}
-            />
-            <p className="muted small">{status}</p>
-          </Card>
-          <Card title="Fly there">
-            <div className="chips vertical">
-              {city && (
-                <button type="button" className="chip" onClick={() => void search(city)}>
-                  My city: {city}
-                </button>
-              )}
-              {PRESETS.map((p) => (
-                <button type="button" className="chip" key={p.name} onClick={() => void flyTo(p.name, p.lat, p.lon, p.zoom)}>
-                  {p.name}
-                </button>
-              ))}
-            </div>
-            <button type="button" className="btn" onClick={() => navigate("earth")}>
-              Back out to orbit
+    <PageShell id="map" actions={<SearchField onSubmit={search} placeholder="Fly to a place" label="Place" />}>
+      {wide ? createPortal(picture, document.body) : picture}
+      {failed && <p className="problem">{failed}</p>}
+      <Card title="Layers">
+        <Segmented
+          label="Map look"
+          value={look}
+          onChange={setLook}
+          options={[
+            { value: "satellite", label: "Satellite" },
+            { value: "hybrid", label: "With labels" },
+            { value: "streets", label: "Streets" },
+          ]}
+        />
+        <p className="muted small">{status}</p>
+      </Card>
+      <Card title="Fly there">
+        <div className="chips vertical">
+          {city && (
+            <button type="button" className="chip" onClick={() => void search(city)}>
+              My city: {city}
             </button>
-          </Card>
-          <p className="muted small">Satellite imagery © Esri, Maxar and Earthstar Geographics. Streets © OpenStreetMap contributors.</p>
+          )}
+          {PRESETS.map((p) => (
+            <button type="button" className="chip" key={p.name} onClick={() => void flyTo(p.name, p.lat, p.lon, p.zoom)}>
+              {p.name}
+            </button>
+          ))}
         </div>
-      </div>
+        <button type="button" className="btn" onClick={() => navigate("earth")}>
+          Back out to orbit
+        </button>
+      </Card>
+      <p className="muted small">Satellite imagery © Esri, Maxar and Earthstar Geographics. Streets © OpenStreetMap contributors.</p>
     </PageShell>
   );
 }

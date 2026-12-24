@@ -1,11 +1,13 @@
 """Each tool against responses shaped like the real APIs', including the awkward cases."""
 from __future__ import annotations
 
+from datetime import date
+
 import httpx
 import pytest
 
 from app import tools
-from app.tools import news, space, weather
+from app.tools import github, news, space, weather
 from app.tools.base import Tool, ToolError, ToolResult, TTLCache, clip, dig
 
 from .conftest import make_ctx, make_settings
@@ -148,6 +150,61 @@ async def test_github_unknown_user_and_rate_limit_messages():
     with pytest.raises(ToolError, match="rate limiting") as info:
         await run("github_user_repos", {"username": "ghost"}, make_ctx(limited))
     assert info.value.status == 429
+
+
+# ---- github activity ---------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _forget_activity():
+    github._ACTIVITY.clear()
+
+
+def _commit(day: str) -> dict:
+    return {"commit": {"author": {"date": f"{day}T23:30:00.000+05:30"}}}
+
+
+async def test_activity_counts_commits_on_the_authors_own_day():
+    def reply(request):
+        assert request.url.params["q"] == "author:octocat author-date:>=2025-12-26"
+        return httpx.Response(200, json={"total_count": 3, "items": [_commit("2026-12-20"), _commit("2026-12-20"), _commit("2026-11-02")]})
+
+    found = await github.commit_calendar(make_ctx(reply), "@octocat", today=date(2026, 12, 25))
+    assert found["days"] == {"2026-11-02": 1, "2026-12-20": 2}
+    assert (found["total"], found["unit"], found["since"]) == (3, "commits", "2025-12-26")
+
+
+async def test_activity_says_when_it_does_not_reach_back_a_whole_year():
+    def reply(request):
+        page = int(request.url.params["page"])
+        return httpx.Response(200, json={"total_count": 900, "items": [_commit(f"2026-12-{20 - page:02d}")] * 100})
+
+    found = await github.commit_calendar(make_ctx(reply), "octocat", today=date(2026, 12, 25))
+    assert found["total"] == 300
+    assert found["since"] == "2026-12-17"
+
+
+async def test_activity_uses_the_profile_calendar_with_a_token_and_falls_back_without():
+    asked = []
+
+    def reply(request):
+        asked.append(request.url.path)
+        if request.url.path == "/graphql":
+            week = {"contributionDays": [{"date": "2026-12-01", "contributionCount": 4}, {"date": "2026-12-02", "contributionCount": 0}]}
+            return httpx.Response(200, json={"data": {"user": {"contributionsCollection": {"contributionCalendar": {"weeks": [week]}}}}})
+        return httpx.Response(200, json={"total_count": 1, "items": [_commit("2026-12-03")]})
+
+    ctx = make_ctx(reply)
+    ctx.settings.github_token = "t"
+    found = await github.commit_calendar(ctx, "octocat")
+    assert (found["days"], found["unit"], asked) == ({"2026-12-01": 4}, "contributions", ["/graphql"])
+
+
+async def test_activity_unknown_user_and_bad_name():
+    with pytest.raises(ToolError, match="no user called 'ghost'"):
+        await github.commit_calendar(make_ctx(lambda request: httpx.Response(422, json={"message": "Validation Failed"})), "ghost")
+    with pytest.raises(ToolError, match="isn't a valid"):
+        await github.commit_calendar(make_ctx(), "bad/name")
 
 
 async def test_github_token_is_sent_only_when_configured():

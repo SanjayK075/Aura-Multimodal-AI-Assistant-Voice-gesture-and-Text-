@@ -1,4 +1,3 @@
-import "@fontsource-variable/archivo/wdth.css";
 import "@fontsource-variable/hanken-grotesk";
 import "./styles/app.css";
 

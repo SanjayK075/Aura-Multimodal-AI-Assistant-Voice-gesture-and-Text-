@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildTracked, groundTrack, positionAt } from "../lib/orbits";
+import { buildTracked, lookAngle, positionAt } from "../lib/orbits";
 import { neighbour, PAGES, pageFromHash, pageFromSpeech } from "../lib/router";
 import { SwipeDetector, type SwipeHand } from "../lib/swipe";
 import { isDaylight, phaseOfDay, solarElevation, subsolarPoint } from "../lib/sun";
@@ -64,11 +64,18 @@ describe("orbits", () => {
     expect(position.altKm).toBeGreaterThan(300);
     expect(position.altKm).toBeLessThan(500);
   });
-  it("skips broken records and draws a ground track", () => {
+  it("skips broken records", () => {
     expect(buildTracked([{ OBJECT_NAME: "x", NORAD_CAT_ID: 1 }, iss])).toHaveLength(1);
+  });
+  it("says where to look: straight up from underneath, below the horizon from the other side of the world", () => {
     const [tracked] = buildTracked([iss]);
-    const track = groundTrack(tracked!, new Date("2026-10-16T00:00:00Z"), 95, 5);
-    expect(track.length).toBeGreaterThan(15);
+    const when = new Date("2026-10-16T01:00:00Z");
+    const under = positionAt(tracked!, when)!;
+    expect(lookAngle(tracked!, under, when)!.elevation).toBeGreaterThan(88);
+    expect(lookAngle(tracked!, { lat: -under.lat, lon: under.lon + 180 }, when)!.elevation).toBeLessThan(-80);
+    // Stand a little to the south of it, and it is to the north.
+    const north = lookAngle(tracked!, { lat: under.lat - 3, lon: under.lon }, when)!.azimuth;
+    expect(Math.min(north, 360 - north)).toBeLessThan(3);
   });
 });
 

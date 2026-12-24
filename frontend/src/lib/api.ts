@@ -95,6 +95,9 @@ export const api = {
     return request<ToolResponse>(`/api/tools/${encodeURIComponent(name)}?${query}`, { signal });
   },
   geocode: (q: string) => request<PlaceRef & { name: string }>(`/api/geocode?q=${encodeURIComponent(q)}`),
+  /** A year of someone's GitHub activity by day. */
+  githubActivity: (username: string, signal?: AbortSignal) =>
+    request<GithubActivity>(`/api/github/activity?username=${encodeURIComponent(username)}`, { signal }),
   runs: () => request<{ runs: RunSummary[] }>("/api/runs").then((r) => r.runs),
   run: (id: string) => request<Record<string, unknown>>(`/api/runs/${encodeURIComponent(id)}`),
   confirm: (runId: string, stepId: string, approved: boolean) =>
@@ -113,6 +116,15 @@ export const api = {
   deleteMemory: (id: number) => request<{ deleted: boolean }>(`/api/memories/${id}`, { method: "DELETE" }),
   clearMemories: () => request<{ deleted: number }>("/api/memories", { method: "DELETE" }),
 };
+
+export interface GithubActivity {
+  username: string;
+  unit: "commits" | "contributions";
+  total: number;
+  /** The first day the counts cover. */
+  since: string;
+  days: Record<string, number>;
+}
 
 export interface ToolResponse {
   name: string;

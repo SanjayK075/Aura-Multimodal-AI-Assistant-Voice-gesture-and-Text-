@@ -9,7 +9,9 @@ import type { HandLandmarker } from "@mediapipe/tasks-vision";
 import { GESTURE_CONFIG } from "../config/gestures";
 import { useStore } from "../store/useStore";
 import { GestureEngine, type GestureFrame, type Landmark } from "./gestures";
+import { feed } from "../scenes/feed";
 import { globeControl } from "./globeControl";
+import { handPose } from "./handPose";
 import { mapControl } from "./mapControl";
 import { InteractionManager, type CursorView, type InteractionHost } from "./interaction";
 import { swipePage } from "./router";
@@ -209,6 +211,8 @@ export class HandTracker {
     this.engine.sensitivity = sensitivity;
     this.engine.pinchFeel = pinchFeel;
     const frame = this.engine.update(hands, now);
+    const pose = hands[0] && handPose(hands[0], this.aspect);
+    if (pose) feed.hand = { pose, at: performance.now() }; // the hand on Home copies it
     this.interaction.handle(frame, now);
     this.handleSwipe(frame, now, swipeNav);
     this.draw(hands, frame);

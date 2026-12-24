@@ -4,10 +4,13 @@ Works without a token at 60 requests an hour per IP; set GITHUB_TOKEN for 5,000.
 """
 from __future__ import annotations
 
+import asyncio
 import re
+from collections import Counter
+from datetime import date, timedelta
 from typing import Any
 
-from .base import Tool, ToolContext, ToolError, ToolResult, clip, get_json
+from .base import Tool, ToolContext, ToolError, ToolResult, TTLCache, clip, dig, get_json, post_json
 
 API = "https://api.github.com"
 _NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
@@ -188,6 +191,96 @@ async def _repo_issues(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
             "items": items,
         },
     )
+
+
+# ---- a year of activity, for the GitHub page's skyline -------------------------
+
+_CALENDAR_QUERY = """query($login: String!) { user(login: $login) { contributionsCollection { contributionCalendar {
+  weeks { contributionDays { date contributionCount } } } } } }"""
+_SEARCH_PAGES = 3  # 100 commits each; without a token GitHub allows 10 searches a minute
+_ACTIVITY = TTLCache(max_entries=64)
+_ACTIVITY_TTL = 1800.0
+
+
+async def _calendar_from_profile(ctx: ToolContext, username: str) -> dict[str, int]:
+    """The profile's own contribution calendar. GitHub only gives it to callers with a token."""
+    reply = await post_json(
+        ctx, f"{API}/graphql", source="GitHub", headers=_headers(ctx),
+        body={"query": _CALENDAR_QUERY, "variables": {"login": username}},
+    )
+    weeks = dig(reply, "data", "user", "contributionsCollection", "contributionCalendar", "weeks")
+    if not isinstance(weeks, list):
+        raise ToolError("GitHub sent a reply that couldn't be read.")
+    return {
+        day["date"]: int(day["contributionCount"])
+        for week in weeks for day in week.get("contributionDays") or [] if day.get("contributionCount")
+    }
+
+
+async def _calendar_from_commits(ctx: ToolContext, username: str, since: date) -> tuple[dict[str, int], bool]:
+    """Count a person's public commits by day. Returns the counts and whether they cover the whole period."""
+
+    async def page(number: int) -> dict[str, Any]:
+        reply = await get_json(
+            ctx, f"{API}/search/commits", source="GitHub", headers=_headers(ctx),
+            params={
+                "q": f"author:{username} author-date:>={since.isoformat()}", "sort": "author-date",
+                "order": "desc", "per_page": 100, "page": number,
+            },
+        )
+        return reply if isinstance(reply, dict) else {}
+
+    first = await page(1)
+    total = int(first.get("total_count") or 0)
+    wanted = range(2, min(_SEARCH_PAGES, -(-total // 100)) + 1)
+    rest = await asyncio.gather(*(page(n) for n in wanted), return_exceptions=True)
+    found = list(first.get("items") or [])
+    for reply in rest:
+        if isinstance(reply, dict):
+            found += reply.get("items") or []
+    days = Counter(str(dig(item, "commit", "author", "date", default=""))[:10] for item in found)
+    days.pop("", None)
+    return dict(days), len(found) >= total
+
+
+async def commit_calendar(ctx: ToolContext, username: str, today: date | None = None) -> dict[str, Any]:
+    """How much someone did on GitHub on each day of the past year."""
+    username = username.strip().lstrip("@")
+    if not _NAME.match(username):
+        raise ToolError(f"'{username}' isn't a valid GitHub username.")
+    key = username.lower()
+    if (hit := _ACTIVITY.get(key)) is not None:
+        return hit
+
+    since = (today or date.today()) - timedelta(days=364)
+    unit, complete = "contributions", True
+    days: dict[str, int] | None = None
+    if ctx.settings.github_token:
+        try:
+            days = await _calendar_from_profile(ctx, username)
+        except ToolError:
+            days = None  # fall back to counting commits
+    if days is None:
+        unit = "commits"
+        try:
+            days, complete = await _calendar_from_commits(ctx, username, since)
+        except ToolError as error:
+            if error.status == 422:  # search answers this for a name it doesn't know
+                raise ToolError(f"GitHub has no user called '{username}'.", status=404) from error
+            if (old := _ACTIVITY.get(key, allow_stale=True)) is not None:
+                return old
+            raise
+
+    result = {
+        "username": username,
+        "unit": unit,
+        "total": sum(days.values()),
+        # Someone very active has more commits than were fetched; the count then starts later.
+        "since": since.isoformat() if complete or not days else min(days),
+        "days": dict(sorted(days.items())),
+    }
+    _ACTIVITY.set(key, result, _ACTIVITY_TTL)
+    return result
 
 
 TOOLS = [

@@ -1,6 +1,5 @@
 import { PanelLayer } from "../components/PanelLayer";
 import { ask } from "../lib/assistant";
-import { useGlobeStage } from "../lib/useGlobeLayout";
 import { useStore } from "../store/useStore";
 
 const IDEAS = [
@@ -11,11 +10,9 @@ const IDEAS = [
   "Compare the weather in Pune and Delhi, then recommend one",
 ];
 
-/** The original Aura experience: ask, and answers float around the globe. */
+/** Ask, and answers open around Aura's voice. */
 export function CommandPage() {
   const empty = useStore((s) => s.panels.length === 0);
-  // Sit between the top bar and whatever is at the bottom: suggestions at first, captions once answers arrive.
-  useGlobeStage({ frame: { centre: 0.5, height: 0.48, width: 0.16, above: 70, below: empty ? 330 : 260 } }, { rings: true, terminator: false });
   const ready = useStore((s) => s.connection === "ready");
   const busy = useStore((s) => s.busy);
   return (
@@ -23,7 +20,7 @@ export function CommandPage() {
       <PanelLayer />
       {empty && !busy && (
         <div className="command-empty">
-          <p>Ask by voice or keyboard. Answers appear around the globe.</p>
+          <p>Ask by voice or keyboard. Answers open on either side.</p>
           <div className="chips">
             {IDEAS.map((idea) => (
               <button type="button" className="chip" key={idea} disabled={!ready} onClick={() => void ask(idea)}>

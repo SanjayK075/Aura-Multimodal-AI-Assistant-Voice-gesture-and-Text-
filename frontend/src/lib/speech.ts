@@ -189,6 +189,8 @@ export class Speaker {
   private pending = 0;
   private streamOptions: SpeakOptions | null = null;
   private streamEnd: (() => void) | null = null;
+  /** Called as each word is spoken, by the voices that report it. */
+  onWord: () => void = () => undefined;
 
   get speaking(): boolean {
     return speechSupport.synthesis && (window.speechSynthesis.speaking || window.speechSynthesis.pending);
@@ -224,6 +226,7 @@ export class Speaker {
       if (voice) utterance.voice = voice;
       utterance.lang = voice?.lang ?? options.lang;
       utterance.rate = options.rate;
+      utterance.onboundary = () => this.onWord();
       utterance.onend = finish;
       utterance.onerror = finish;
       synth.speak(utterance);
@@ -256,6 +259,7 @@ export class Speaker {
         this.pending -= 1;
         this.maybeFinishStream();
       };
+      utterance.onboundary = () => this.onWord();
       utterance.onend = done;
       utterance.onerror = done;
       this.pending += 1;

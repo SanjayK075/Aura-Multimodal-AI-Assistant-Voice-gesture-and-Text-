@@ -3,13 +3,12 @@ import { useCallback, useEffect, useState } from "react";
 import { Card, PageShell } from "../components/page/kit";
 import { api, ApiError } from "../lib/api";
 import { relativeTime } from "../lib/format";
-import { useGlobeStage } from "../lib/useGlobeLayout";
+import { feed } from "../scenes/feed";
 import type { MemoryItem } from "../store/types";
 import { useStore } from "../store/useStore";
 import { TrashIcon } from "../components/icons";
 
 export function MemoryPage() {
-  useGlobeStage({}, {}, 0.02);
   const revision = useStore((s) => s.serverRevision);
   const [items, setItems] = useState<MemoryItem[] | null>(null);
   const [text, setText] = useState("");
@@ -26,6 +25,9 @@ export function MemoryPage() {
       .catch((e: unknown) => setError(e instanceof ApiError ? e.message : "Couldn't load your notes."));
   }, []);
   useEffect(load, [load, revision]);
+  // Each note keeps one of the nerve cells behind the page firing.
+  useEffect(() => feed.set({ memories: items?.map((item) => item.id) ?? [] }), [items]);
+  useEffect(() => () => feed.set({ memoryHover: null }), []);
 
   const add = async () => {
     const value = text.trim();
@@ -64,7 +66,9 @@ export function MemoryPage() {
             Save
           </button>
         </form>
-        <p className="muted small">Aura reads these before it answers. You can also say "remember that…" out loud, and "forget…" to remove one (it asks first).</p>
+        <p className="muted small">
+          Aura reads these before it answers. You can also say "remember that…" out loud, and "forget…" to remove one (it asks first).
+        </p>
       </Card>
 
       <Card
@@ -78,7 +82,10 @@ export function MemoryPage() {
                   className="btn danger"
                   onClick={() => {
                     setConfirmClear(false);
-                    api.clearMemories().then(load).catch(() => undefined);
+                    api
+                      .clearMemories()
+                      .then(load)
+                      .catch(() => undefined);
                   }}
                 >
                   Delete all
@@ -101,7 +108,7 @@ export function MemoryPage() {
         {items && items.length > 0 && (
           <ul className="memory-list">
             {items.map((item) => (
-              <li key={item.id}>
+              <li key={item.id} onPointerEnter={() => feed.set({ memoryHover: item.id })} onPointerLeave={() => feed.set({ memoryHover: null })}>
                 <div>
                   <p>{item.text}</p>
                   <p className="muted small">{relativeTime(item.created_at)}</p>
@@ -110,7 +117,12 @@ export function MemoryPage() {
                   type="button"
                   className="icon-btn"
                   aria-label={`Delete: ${item.text}`}
-                  onClick={() => api.deleteMemory(item.id).then(load).catch(() => undefined)}
+                  onClick={() =>
+                    api
+                      .deleteMemory(item.id)
+                      .then(load)
+                      .catch(() => undefined)
+                  }
                 >
                   <TrashIcon size={18} />
                 </button>

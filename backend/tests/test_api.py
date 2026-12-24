@@ -283,3 +283,9 @@ def test_quick_questions_use_the_fast_model_and_longer_ones_do_not():
         client.app.state.fast_provider = Named("fast")
         assert last(ask(client, "who is Alan Turing?"), "done")["text"] == "fast"
         assert last(ask(client, "write a python function that reverses a list"), "done")["text"] == "main"
+
+
+def test_github_activity_route(client):
+    found = client.get("/api/github/activity", params={"username": "octocat"}).json()
+    assert found["username"] == "octocat" and found["total"] == sum(found["days"].values()) > 100
+    assert client.get("/api/github/activity", params={"username": "no/slash"}).status_code == 400

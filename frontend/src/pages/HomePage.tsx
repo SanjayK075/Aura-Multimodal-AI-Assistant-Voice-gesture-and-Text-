@@ -3,7 +3,6 @@ import { useTool } from "../components/page/kit";
 import { PAGE_ICONS } from "../components/pageIcons";
 import { ask, toggleMic } from "../lib/assistant";
 import { navigate, PAGES } from "../lib/router";
-import { useGlobeStage } from "../lib/useGlobeLayout";
 import type { SpaceData, WeatherData } from "../store/types";
 import { useStore } from "../store/useStore";
 
@@ -54,9 +53,8 @@ function PictureTile() {
   );
 }
 
-/** A split screen: Aura and what's live now on the tangerine panel, the pages and the turning Earth beside it. */
+/** What Aura is and what's live now on the left, the hand in the middle, and every page down the right. */
 export function HomePage() {
-  useGlobeStage({ frame: { centre: 0.82, height: 0.47, width: 0.205 } }, { rings: false, terminator: false });
   const micOn = useStore((s) => s.micOn);
   const cameraOn = useStore((s) => s.cameraOn);
   const config = useStore((s) => s.config);
@@ -71,7 +69,8 @@ export function HomePage() {
       <section className="home-panel">
         <h1 className="hero-title">Aura</h1>
         <p className="hero-tag">
-          Talk to it, wave at it, or just click. Aura plans multi-step jobs, calls real weather, GitHub, news and satellite data, and shows its working.
+          Talk to it, wave at it, or just click. Aura plans multi-step jobs, calls real weather, GitHub, news and satellite data, and shows its
+          working.
         </p>
         <div className="hero-actions">
           <button type="button" className="btn primary big" onClick={toggleMic}>
@@ -91,19 +90,13 @@ export function HomePage() {
           <WeatherTile />
           <PictureTile />
         </div>
-        {config && (
-          <p className="hero-meta">
-            {config.demo ? "Demo mode, no AI key set" : `Answering with ${config.provider}, ${config.model}`}
-          </p>
-        )}
+        {config && <p className="hero-meta">{config.demo ? "Demo mode, no AI key set" : `Answering with ${config.provider}, ${config.model}`}</p>}
       </section>
-
-      <div className="home-window" aria-hidden="true" />
 
       <nav className="home-pages" aria-label="All pages">
         {FEATURES.map((page) => (
           <button type="button" className="home-page" key={page.id} title={page.blurb} onClick={() => navigate(page.id)}>
-            {PAGE_ICONS[page.id](28)}
+            {PAGE_ICONS[page.id](20)}
             {page.title}
           </button>
         ))}

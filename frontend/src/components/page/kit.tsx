@@ -6,7 +6,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { api, ApiError, type ToolResponse } from "../../lib/api";
-import { PAGE_ICONS } from "../pageIcons";
 import { pageById, type PageId } from "../../lib/router";
 import type { PanelData } from "../../store/types";
 import { useStore } from "../../store/useStore";
@@ -21,17 +20,14 @@ import { SpaceBody } from "../panels/SpaceBody";
 import { WeatherBody } from "../panels/WeatherBody";
 import { WikipediaBody } from "../panels/WikipediaBody";
 
-/** The frame of a page: icon, title, one line of purpose, and the content. */
-export function PageShell({ id, actions, children, wide }: { id: PageId; actions?: ReactNode; children: ReactNode; wide?: boolean }) {
+/** The frame of a page: title, one line of purpose, and the content. */
+export function PageShell({ id, actions, children }: { id: PageId; actions?: ReactNode; children: ReactNode }) {
   const page = pageById(id);
   return (
-    <div className="page-inner" data-wide={wide}>
+    <div className="page-inner">
       <header className="page-head">
-        <span className="page-head-icon">{PAGE_ICONS[id](26)}</span>
-        <div>
-          <h1>{page.title}</h1>
-          <p className="muted">{page.blurb}</p>
-        </div>
+        <h1>{page.title}</h1>
+        <p>{page.blurb}</p>
         {actions && <div className="page-actions">{actions}</div>}
       </header>
       {children}
@@ -53,7 +49,7 @@ export function Card({ title, children, actions, className = "", tone }: { title
   );
 }
 
-/** A panel body drawn inside a page card. The same components float over the globe on the Command page. */
+/** A panel body drawn inside a page card. The same components open around Aura on the Command page. */
 export function PanelBody({ data }: { data: PanelData }) {
   switch (data.type) {
     case "weather":

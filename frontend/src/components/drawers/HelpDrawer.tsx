@@ -5,8 +5,8 @@ const GESTURES: [string, string][] = [
   ["Point", "Your index fingertip moves the cursor."],
   ["Quick pinch", "Touch thumb and index finger together to press whatever the cursor is on."],
   ["Point and hold", "Rest the cursor on a button for a second and it presses itself. A ring fills as you wait."],
-  ["Pinch and move", "On a panel, drags it. On empty space, spins the globe."],
-  ["Both hands pinch", "Pull apart or push together to resize a panel, or zoom the globe."],
+  ["Pinch and move", "On a panel, drags it. On Earth Watch, turns the globe."],
+  ["Both hands pinch", "Pull apart or push together to resize a panel, or zoom the globe or map."],
   ["Open palm", "Hold a flat hand over a panel for a moment to close it."],
   ["Wave sideways", "Sweep an open hand left or right to flip to the next or previous page."],
 ];
@@ -104,7 +104,7 @@ export function HelpDrawer() {
           </div>
           <div>
             <dt>Drag the background</dt>
-            <dd>Spins the globe. Scroll to zoom it.</dd>
+            <dd>On Earth Watch, turns the globe. Scroll to zoom it.</dd>
           </div>
           <div>
             <dt>/</dt>

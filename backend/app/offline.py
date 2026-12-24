@@ -148,6 +148,20 @@ def _repos(username: str) -> list[dict[str, Any]]:
     ]
 
 
+def _commits(page: int) -> dict[str, Any]:
+    """Weekday-heavy sample commits spread over the past year."""
+    now = datetime.now(timezone.utc)
+    stamps = [
+        (now - timedelta(days=day, hours=n)).strftime("%Y-%m-%dT%H:%M:%S.000+00:00")
+        for day in range(1, 360)
+        for n in range((day * 7 % 5) * (day // 21 % 3) // (1 if (now - timedelta(days=day)).weekday() < 5 else 4))
+    ]
+    return {
+        "total_count": len(stamps),
+        "items": [{"commit": {"author": {"date": stamp}}} for stamp in stamps[(page - 1) * 100 : page * 100]],
+    }
+
+
 def _issues(repo: str) -> list[dict[str, Any]]:
     now = datetime.now(timezone.utc)
     samples = [
@@ -395,6 +409,8 @@ def handler(request: httpx.Request) -> httpx.Response:
         parts = [p for p in path.split("/") if p]
         if len(parts) == 3 and parts[0] == "users" and parts[2] == "repos":
             return httpx.Response(200, json=_repos(parts[1]))
+        if parts == ["search", "commits"]:
+            return httpx.Response(200, json=_commits(int(params.get("page") or 1)))
         if len(parts) == 4 and parts[0] == "repos" and parts[3] == "issues":
             return httpx.Response(200, json=_issues(f"{parts[1]}/{parts[2]}"))
     if host == "news.google.com":

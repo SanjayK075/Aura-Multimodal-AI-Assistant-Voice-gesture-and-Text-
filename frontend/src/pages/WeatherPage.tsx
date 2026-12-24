@@ -5,7 +5,8 @@ import { aqiColor } from "../components/panels/AirBody";
 import { Card, Loaded, PanelBody, SearchField, SourceNote, Stat, useTool, PageShell } from "../components/page/kit";
 import { api } from "../lib/api";
 import { clockTime } from "../lib/format";
-import { useGlobeStage } from "../lib/useGlobeLayout";
+import { skyNow } from "../lib/skyNow";
+import { feed } from "../scenes/feed";
 import { useStore } from "../store/useStore";
 import type { AirData, WeatherData } from "../store/types";
 
@@ -75,7 +76,11 @@ function CompareTable({ cities, onRemove }: { cities: string[]; onRemove: (city:
                 {r.weather?.location.name ?? r.city}
                 {best?.city === r.city && scored.length > 1 && <span className="badge">Best</span>}
               </td>
-              <td>{r.weather ? `${Math.round(r.weather.current.temperature ?? 0)}${r.weather.units.temperature}, ${r.weather.current.description}` : (r.error ?? "–")}</td>
+              <td>
+                {r.weather
+                  ? `${Math.round(r.weather.current.temperature ?? 0)}${r.weather.units.temperature}, ${r.weather.current.description}`
+                  : (r.error ?? "–")}
+              </td>
               <td>{r.weather?.daily[0]?.rain_chance != null ? `${r.weather.daily[0].rain_chance}%` : "–"}</td>
               <td style={{ color: r.air ? aqiColor(r.air.level) : undefined }}>{r.air ? `${r.air.aqi} ${r.air.category}` : "–"}</td>
               <td>
@@ -95,7 +100,6 @@ function CompareTable({ cities, onRemove }: { cities: string[]; onRemove: (city:
 }
 
 export function WeatherPage() {
-  useGlobeStage({}, {});
   const defaultCity = useStore((s) => s.settings.defaultCity);
   const [city, setCity] = useState(defaultCity || "Chennai");
   const [compare, setCompare] = useState<string[]>([]);
@@ -106,17 +110,32 @@ export function WeatherPage() {
   const a = air.response?.panel as AirData | undefined;
   const score = useMemo(() => outdoorScore(w ?? null, a ?? null), [w, a]);
   const hours = w?.hourly?.slice(0, 24) ?? [];
+  useEffect(() => {
+    if (w) feed.set({ sky: skyNow(w) }); // the sky behind the page
+  }, [w]);
 
   return (
     <PageShell id="weather" actions={<SearchField value={city} onSubmit={setCity} placeholder="Search a city" label="City" />}>
       <div className="grid two">
         <Card title={w ? `Weather in ${w.location.name}` : "Weather"}>
-          <Loaded state={weather}>{(r) => <><PanelBody data={r.panel!} /><SourceNote data={r.panel!} /></>}</Loaded>
+          <Loaded state={weather}>
+            {(r) => (
+              <>
+                <PanelBody data={r.panel!} />
+                <SourceNote data={r.panel!} />
+              </>
+            )}
+          </Loaded>
         </Card>
         <div className="stack">
           <Card title="Outdoor score">
             {score != null ? (
-              <Gauge value={score} max={10} color={score >= 7 ? "#2e9e63" : score >= 4 ? "#d9a400" : "#d8432b"} label={`Outdoor score ${score} out of 10`}>
+              <Gauge
+                value={score}
+                max={10}
+                color={score >= 7 ? "var(--ok)" : score >= 4 ? "var(--warn)" : "var(--alert)"}
+                label={`Outdoor score ${score} out of 10`}
+              >
                 <strong>{score}</strong>
                 <span>out of 10</span>
               </Gauge>
@@ -131,7 +150,7 @@ export function WeatherPage() {
                 <p className="mini-title">Temperature</p>
                 <Sparkline values={hours.map((h) => h.temperature)} label="Temperature over the next day" />
                 <p className="mini-title">Chance of rain</p>
-                <Sparkline values={hours.map((h) => h.rain_chance)} color="#0b5688" min={0} max={100} label="Rain chance over the next day" />
+                <Sparkline values={hours.map((h) => h.rain_chance)} color="var(--rain)" min={0} max={100} label="Rain chance over the next day" />
                 <p className="muted small">
                   From {clockTime(hours[0]!.time)} to {clockTime(hours[hours.length - 1]!.time)}, local time.
                 </p>

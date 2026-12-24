@@ -10,6 +10,7 @@ import type { AgentConfirm, AgentRun, AgentStep, PanelData } from "../store/type
 import { ApiError, api, streamChat } from "./api";
 import { connect } from "./connection";
 import { currentPage, navigate, pageById, swipePage, type PageId } from "./router";
+import { feed } from "../scenes/feed";
 import { globeControl } from "./globeControl";
 import { takeSpeakable, toSpeech } from "./markdown";
 import { Recognizer, Speaker, speechSupport } from "./speech";
@@ -32,6 +33,7 @@ const AWAKE_WINDOW_MS = 12_000;
 let awakeUntil = 0;
 
 const speaker = new Speaker();
+speaker.onWord = () => (feed.wordAt = performance.now());
 /** The microphone stays open while Aura talks (so "stop" can interrupt), so it must not take Aura's own voice for a request. */
 let speakingNow = false;
 let lastSpoken = "";
@@ -48,6 +50,7 @@ const recognizer = new Recognizer({
       if (text && isStopPhrase(text)) stopEverything();
       return; // anything else is probably Aura's own voice; don't show it as the person's
     }
+    if (text) feed.wordAt = performance.now();
     useStore.getState().setCaption({ interim: text });
   },
   onFinal: (text, confidence) => handleUtterance(text, confidence),

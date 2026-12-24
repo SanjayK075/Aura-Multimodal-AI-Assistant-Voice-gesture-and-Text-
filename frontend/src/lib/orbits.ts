@@ -8,6 +8,9 @@
 import {
   degreesLat,
   degreesLong,
+  degreesToRadians,
+  ecfToLookAngles,
+  eciToEcf,
   eciToGeodetic,
   gstime,
   json2satrec,
@@ -62,21 +65,19 @@ export function positionAt(tracked: Tracked, date: Date): SatPosition | null {
   return { name: tracked.name, id: tracked.id, lat, lon, altKm: geodetic.height };
 }
 
-export function positionsAt(tracked: Tracked[], date: Date): SatPosition[] {
-  const out: SatPosition[] = [];
-  for (const sat of tracked) {
-    const position = positionAt(sat, date);
-    if (position) out.push(position);
-  }
-  return out;
+export interface LookAngle {
+  /** Degrees clockwise from north. */
+  azimuth: number;
+  /** Degrees above the horizon; negative when it is below. */
+  elevation: number;
 }
 
-/** Points along a satellite's path over the next `minutes`, for drawing its orbit. */
-export function groundTrack(tracked: Tracked, from: Date, minutes = 95, stepMinutes = 1): { lat: number; lon: number }[] {
-  const points: { lat: number; lon: number }[] = [];
-  for (let m = 0; m <= minutes; m += stepMinutes) {
-    const position = positionAt(tracked, new Date(from.getTime() + m * 60_000));
-    if (position) points.push({ lat: position.lat, lon: position.lon });
-  }
-  return points;
+/** Where to look in the sky for a satellite, from a place on the ground. */
+export function lookAngle(tracked: Tracked, from: { lat: number; lon: number }, date: Date): LookAngle | null {
+  const state = propagate(tracked.satrec, date);
+  if (!state || typeof state.position === "boolean" || !state.position) return null;
+  const observer = { latitude: degreesToRadians(from.lat), longitude: degreesToRadians(from.lon), height: 0 };
+  const { azimuth, elevation } = ecfToLookAngles(observer, eciToEcf(state.position, gstime(date)));
+  const look = { azimuth: (azimuth * 180) / Math.PI, elevation: (elevation * 180) / Math.PI };
+  return Number.isFinite(look.elevation) ? look : null;
 }

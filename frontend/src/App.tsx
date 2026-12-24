@@ -11,15 +11,15 @@ import { ask, handleUtterance, stopEverything } from "./lib/assistant";
 import { startConnection } from "./lib/connection";
 import { globeControl } from "./lib/globeControl";
 import { handTracker } from "./lib/handTracker";
-import { subsolarPoint } from "./lib/sun";
-import { currentPage, slideDirection, useRoute, type PageId } from "./lib/router";
+import { slideDirection, useRoute, type PageId } from "./lib/router";
+import { columnSide, columnWidth } from "./lib/stageLayout";
 import { HomePage } from "./pages/HomePage";
 import { useStore } from "./store/useStore";
 
 // Home is in the first download. Everything else follows once Home is on screen, so the
 // app opens quickly and changing page is still instant.
 const LOADERS = {
-  scene: () => import("./components/Scene").then((m) => ({ default: m.Scene })),
+  stage: () => import("./components/Stage").then((m) => ({ default: m.Stage })),
   command: () => import("./pages/CommandPage").then((m) => ({ default: m.CommandPage })),
   agent: () => import("./pages/AgentPage").then((m) => ({ default: m.AgentPage })),
   weather: () => import("./pages/WeatherPage").then((m) => ({ default: m.WeatherPage })),
@@ -30,7 +30,7 @@ const LOADERS = {
   github: () => import("./pages/GithubPage").then((m) => ({ default: m.GithubPage })),
   memory: () => import("./pages/MemoryPage").then((m) => ({ default: m.MemoryPage })),
 };
-const Scene = lazy(LOADERS.scene);
+const Stage = lazy(LOADERS.stage);
 const CommandPage = lazy(LOADERS.command);
 const AgentPage = lazy(LOADERS.agent);
 const WeatherPage = lazy(LOADERS.weather);
@@ -71,18 +71,15 @@ const PAGE_BODIES: Record<PageId, () => ReactNode> = {
   memory: () => <MemoryPage />,
 };
 
-/** Pages where dragging or scrolling on the globe turns it. */
-const INTERACTIVE_GLOBE: PageId[] = ["command", "earth", "home", "satellites"];
-
-/** Pages set against the night sky, where satellites and city lights show up. The rest use open sky. */
-const NIGHT_SKY: PageId[] = ["earth", "satellites"];
+/** Pages whose scene is a brightly lit studio. Text is dark on these and light on the rest. */
+const BRIGHT: PageId[] = ["home", "command"];
 
 /** Shows the current page. Changing page replaces it and slides the new one in from the side the hand or button moved. */
 function PageHost() {
   const route = useRoute();
   return (
     <div className="page-host">
-      <div className="page" key={route.id} data-page={route.id} data-globe={route.globe} data-slide={slideDirection() === 1 ? "next" : "previous"}>
+      <div className="page" key={route.id} data-page={route.id} data-slide={slideDirection() === 1 ? "next" : "previous"}>
         <ErrorBoundary
           resetKey={route.id}
           fallback={(retry) => (
@@ -106,21 +103,22 @@ export function App() {
   useEffect(startConnection, []);
   usePreloadedPages();
   const route = useRoute();
-  const night = NIGHT_SKY.includes(route.id);
 
-  // The stylesheet lays out the bars and backdrop from these two attributes.
+  // The stylesheet lays everything out from these. The 3D scene uses the same numbers to stay clear of the text.
   useLayoutEffect(() => {
-    document.documentElement.dataset.page = route.id;
-    document.documentElement.dataset.sky = night ? "night" : "day";
-  }, [route.id, night]);
+    const { dataset, style } = document.documentElement;
+    const measure = () => {
+      dataset.page = route.id;
+      dataset.theme = BRIGHT.includes(route.id) ? "light" : "dark";
+      dataset.side = columnSide(route.id);
+      style.setProperty("--rail", `${columnWidth(route.id, window.innerWidth)}px`);
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [route.id]);
 
   useEffect(() => {
-    // Home shows a fully lit Earth, facing India. Elsewhere night is drawn, so open on the sunlit side.
-    if (currentPage().id !== "home") {
-      const sun = subsolarPoint(new Date());
-      globeControl.faceTowards(sun.lat, sun.lon);
-    }
-
     // Show the guide once, the first time someone opens the app.
     const { settings, setDrawer, updateSettings } = useStore.getState();
     if (!settings.helpSeen) {
@@ -155,7 +153,7 @@ export function App() {
     <>
       <ErrorBoundary resetKey={route.id} fallback={() => null}>
         <Suspense fallback={null}>
-          <Scene active={route.globe} interactive={route.globe && INTERACTIVE_GLOBE.includes(route.id)} night={night} />
+          <Stage page={route.id} />
         </Suspense>
       </ErrorBoundary>
       <PageHost />

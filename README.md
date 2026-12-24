@@ -4,7 +4,7 @@
 
 ### **Talk. Gesture. Type. Explore.**
 
-An AI assistant that brings voice, hand gestures, text, live information, and an interactive 3D globe into one browser-based workspace.
+An AI assistant that brings voice, hand gestures, text, live information, and a filmed 3D scene for every page into one browser-based workspace.
 
 [![Launch Aura](https://img.shields.io/badge/Launch%20Aura-Live%20Demo-7C3AED?style=for-the-badge&logo=vercel&logoColor=white)](https://aura-multimodal-ai-assistant-voice.vercel.app/)
 [![Backend Health](https://img.shields.io/website?url=https%3A%2F%2Faura-backend-s0mm.onrender.com%2Fapi%2Fhealth&label=Backend%20health&style=for-the-badge)](https://aura-backend-s0mm.onrender.com/api/health)
@@ -19,7 +19,7 @@ An AI assistant that brings voice, hand gestures, text, live information, and an
 
 ## ✨ What is Aura?
 
-Aura is a full-stack, multimodal AI assistant designed for more natural interaction. Ask a question by typing or speaking, use your webcam to control the interface with hand gestures, and explore results through floating information panels around a live 3D globe.
+Aura is a full-stack, multimodal AI assistant designed for more natural interaction. Ask a question by typing or speaking, use your webcam to control the interface with hand gestures, and explore results on pages that each have their own live 3D scene.
 
 Behind the interface, a tool-using AI agent decides when to answer directly and when to retrieve live information from external data sources. Responses stream back to the browser, relevant panels open as tools finish, and Aura can read its answer aloud.
 
@@ -29,7 +29,7 @@ Behind the interface, a tool-using AI agent decides when to answer directly and 
 
 | Service | Link | What it does |
 |---|---|---|
-| **Live website** | [aura-multimodal-ai-assistant-voice.vercel.app](https://aura-multimodal-ai-assistant-voice.vercel.app/) | React interface, 3D globe, voice and gesture controls |
+| **Live website** | [aura-multimodal-ai-assistant-voice.vercel.app](https://aura-multimodal-ai-assistant-voice.vercel.app/) | React interface, 3D scenes, voice and gesture controls |
 | **Backend health** | [ `/api/health` ](https://aura-backend-s0mm.onrender.com/api/health) | Confirms that the API is responding |
 | **Backend configuration** | [ `/api/config` ](https://aura-backend-s0mm.onrender.com/api/config) | Shows the active provider and available tools/configuration status |
 | **API documentation** | [ `/docs` ](https://aura-backend-s0mm.onrender.com/docs) | Interactive FastAPI / OpenAPI documentation |
@@ -48,7 +48,8 @@ Behind the interface, a tool-using AI agent decides when to answer directly and 
 
 ### 🌍 Live 3D workspace
 
-- Interactive Three.js globe with location-aware results and space-related visuals.
+- A realistic Three.js scene behind every page, driven by live data: a hand that copies yours, a sky that matches the forecast, a patch panel wired like the agent's plan, today's headlines on a printing press, a year of commits in metal, and an interactive Earth with real day and night.
+- One small renderer for all of them, with image-based lighting, depth of field, bloom and film tone mapping. It lowers its own resolution on slower computers.
 - Floating panels for answers and tool results.
 - Move, resize, pin, navigate or close panels using supported input modes.
 - Conversation history and an activity log showing tool calls, results, sources and timing.
@@ -85,7 +86,7 @@ Aura has a page for each job: Command, Agent, Earth, Satellites, Weather, Map, N
 ```mermaid
 flowchart TD
     U[User] -->|Voice / Gesture / Text| FE[React + TypeScript + Vite]
-    FE <--> G[Three.js 3D Globe + Floating Panels]
+    FE <--> G[Three.js Scenes + Floating Panels]
     FE -->|HTTP + Server-Sent Events| API[FastAPI Backend]
     API --> AG[AI Agent Loop]
     AG <--> LLM[Gemini / Groq / Demo]
@@ -368,7 +369,8 @@ The app includes a Help panel with supported voice commands and gesture tips.
 │   └── .env.example
 ├── frontend/
 │   ├── src/
-│   │   ├── components/     # Globe, panels, controls and camera preview
+│   │   ├── components/     # Panels, controls and camera preview
+│   │   ├── scenes/         # The 3D scenes and the renderer they share
 │   │   ├── lib/            # API, streaming, speech and gesture logic
 │   │   ├── config/         # Gesture tuning
 │   │   └── store/          # App state and layout
@@ -405,6 +407,6 @@ No license file is currently included. Unless a license is added to the reposito
 
 [🌐 Live Demo](https://aura-multimodal-ai-assistant-voice.vercel.app/) · [💻 Repository](https://github.com/SanjayK075/Aura-Multimodal-AI-Assistant-Voice-gesture-and-Text-) · [⚙️ API Docs](https://aura-backend-s0mm.onrender.com/docs)
 
-*Give Aura a try: ask a question, explore the globe, and experiment with voice or hand gestures.*
+*Give Aura a try: ask a question, explore the scenes, and experiment with voice or hand gestures.*
 
 </div>

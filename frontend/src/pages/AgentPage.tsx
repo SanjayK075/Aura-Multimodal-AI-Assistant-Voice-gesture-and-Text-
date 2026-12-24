@@ -5,7 +5,7 @@ import { ask, answerConfirmation } from "../lib/assistant";
 import { api } from "../lib/api";
 import { relativeTime } from "../lib/format";
 import { Markdown } from "../lib/markdown";
-import { useGlobeStage } from "../lib/useGlobeLayout";
+import { feed } from "../scenes/feed";
 import type { AgentRun, AgentStep, RunSummary, StepState } from "../store/types";
 import { useStore } from "../store/useStore";
 
@@ -51,11 +51,7 @@ function fromSaved(detail: Record<string, unknown>): AgentRun {
 function ArgsText({ args }: { args: Record<string, unknown> }) {
   const entries = Object.entries(args).filter(([, v]) => v !== undefined && v !== "");
   if (entries.length === 0) return null;
-  return (
-    <code className="trace-args">
-      {entries.map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join("  ")}
-    </code>
-  );
+  return <code className="trace-args">{entries.map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join("  ")}</code>;
 }
 
 function StepRow({ step, span }: { step: AgentStep; span: number }) {
@@ -90,10 +86,7 @@ function StepRow({ step, span }: { step: AgentStep; span: number }) {
 
 function RunView({ run }: { run: AgentRun }) {
   const steps = useMemo(() => (run.plan ? run.plan.steps.map((s) => run.steps[s.id] ?? s) : []), [run]);
-  const span = useMemo(
-    () => Math.max(1, ...steps.map((s) => (s.started_ms ?? 0) + (s.duration_ms ?? 0))),
-    [steps],
-  );
+  const span = useMemo(() => Math.max(1, ...steps.map((s) => (s.started_ms ?? 0) + (s.duration_ms ?? 0))), [steps]);
   const doneCount = steps.filter((s) => s.state === "done").length;
   const timings = run.timings;
 
@@ -142,7 +135,6 @@ function RunView({ run }: { run: AgentRun }) {
 }
 
 export function AgentPage() {
-  useGlobeStage({}, {}, 0.02);
   const live = useStore((s) => s.agent);
   const busy = useStore((s) => s.busy);
   const ready = useStore((s) => s.connection === "ready");
@@ -155,128 +147,135 @@ export function AgentPage() {
 
   useEffect(() => {
     let cancelled = false;
-    api.runs().then((runs) => !cancelled && setPast(runs)).catch(() => undefined);
+    api
+      .runs()
+      .then((runs) => !cancelled && setPast(runs))
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, [revision]);
 
   const shown = viewing ?? live;
+  useEffect(() => feed.set({ run: shown }), [shown]); // the patch panel shows the same run
 
   return (
-    <PageShell id="agent" wide>
-      <div className="agent-layout">
-        <div className="agent-main">
-          <Card title="Give Aura a task">
-            <form
-              className="task-form"
-              onSubmit={(event) => {
+    <PageShell id="agent">
+      <Card title="Give Aura a task">
+        <form
+          className="task-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!text.trim() || busy) return;
+            setViewing(null);
+            void ask(text.trim());
+            setText("");
+          }}
+        >
+          <label className="visually-hidden" htmlFor="agent-task">
+            Task for the agent
+          </label>
+          <textarea
+            id="agent-task"
+            rows={3}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="Describe a job with several parts. Aura works out the steps, runs them in order and shows each one."
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
-                if (!text.trim() || busy) return;
-                setViewing(null);
-                void ask(text.trim());
-                setText("");
-              }}
-            >
-              <label className="visually-hidden" htmlFor="agent-task">
-                Task for the agent
-              </label>
-              <textarea
-                id="agent-task"
-                rows={3}
-                value={text}
-                onChange={(event) => setText(event.target.value)}
-                placeholder="Describe a job with several parts. Aura works out the steps, runs them in order and shows each one."
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey) {
-                    event.preventDefault();
-                    event.currentTarget.form?.requestSubmit();
-                  }
+                event.currentTarget.form?.requestSubmit();
+              }
+            }}
+          />
+          <div className="task-actions">
+            <button type="submit" className="btn primary" disabled={!text.trim() || busy || !ready}>
+              {busy ? "Working…" : "Run task"}
+            </button>
+            <span className="muted small">
+              {agentMode === "auto"
+                ? "Aura decides when a request needs a plan."
+                : agentMode === "plan"
+                  ? "Every request gets a plan."
+                  : "Planning is off in Settings."}
+            </span>
+          </div>
+        </form>
+        <ul className="example-list">
+          {EXAMPLES.map((example) => (
+            <li key={example}>
+              <button
+                type="button"
+                className="example"
+                disabled={busy || !ready}
+                onClick={() => {
+                  setViewing(null);
+                  void ask(example);
                 }}
-              />
-              <div className="task-actions">
-                <button type="submit" className="btn primary" disabled={!text.trim() || busy || !ready}>
-                  {busy ? "Working…" : "Run task"}
-                </button>
-                <span className="muted small">
-                  {agentMode === "auto" ? "Aura decides when a request needs a plan." : agentMode === "plan" ? "Every request gets a plan." : "Planning is off in Settings."}
-                </span>
-              </div>
-            </form>
-            <ul className="example-list">
-              {EXAMPLES.map((example) => (
-                <li key={example}>
-                  <button
-                    type="button"
-                    className="example"
-                    disabled={busy || !ready}
-                    onClick={() => {
-                      setViewing(null);
-                      void ask(example);
-                    }}
-                  >
-                    {example}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </Card>
-
-          {confirmation && (
-            <Card className="confirm-inline" tone="warn" title="Waiting for you">
-              <p>{confirmation.prompt}</p>
-              <div className="row-buttons">
-                <button type="button" className="btn primary" onClick={() => void answerConfirmation(true)}>
-                  Yes, go ahead
-                </button>
-                <button type="button" className="btn" onClick={() => void answerConfirmation(false)}>
-                  No, cancel
-                </button>
-              </div>
-            </Card>
-          )}
-
-          {shown ? (
-            <RunView run={shown} />
-          ) : (
-            <Card>
-              <p className="empty">No run yet. Pick an example above, or say a multi-part request out loud.</p>
-            </Card>
-          )}
-        </div>
-
-        <aside className="agent-side">
-          <Card title="Earlier runs">
-            {past.length === 0 ? (
-              <p className="empty">Runs you start are saved here.</p>
-            ) : (
-              <ul className="run-list">
-                {past.map((run) => (
-                  <li key={run.id}>
-                    <button
-                      type="button"
-                      className="run-item"
-                      data-active={viewing?.id === run.id}
-                      onClick={() => api.run(run.id).then((detail) => setViewing(fromSaved(detail))).catch(() => useStore.getState().toast("Couldn't open that run.", "error"))}
-                    >
-                      <span className="run-task">{run.task}</span>
-                      <span className="run-sub">
-                        {run.step_count} steps
-                        {run.meta?.latency_ms ? `, ${seconds(run.meta.latency_ms)}` : ""}, {relativeTime(run.created_at)}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {viewing && (
-              <button type="button" className="link-button" onClick={() => setViewing(null)}>
-                Back to the current run
+              >
+                {example}
               </button>
-            )}
-          </Card>
-        </aside>
-      </div>
+            </li>
+          ))}
+        </ul>
+      </Card>
+
+      {confirmation && (
+        <Card className="confirm-inline" tone="warn" title="Waiting for you">
+          <p>{confirmation.prompt}</p>
+          <div className="row-buttons">
+            <button type="button" className="btn primary" onClick={() => void answerConfirmation(true)}>
+              Yes, go ahead
+            </button>
+            <button type="button" className="btn" onClick={() => void answerConfirmation(false)}>
+              No, cancel
+            </button>
+          </div>
+        </Card>
+      )}
+
+      {shown ? (
+        <RunView run={shown} />
+      ) : (
+        <Card>
+          <p className="empty">No run yet. Pick an example above, or say a multi-part request out loud.</p>
+        </Card>
+      )}
+
+      <Card title="Earlier runs">
+        {past.length === 0 ? (
+          <p className="empty">Runs you start are saved here.</p>
+        ) : (
+          <ul className="run-list">
+            {past.map((run) => (
+              <li key={run.id}>
+                <button
+                  type="button"
+                  className="run-item"
+                  data-active={viewing?.id === run.id}
+                  onClick={() =>
+                    api
+                      .run(run.id)
+                      .then((detail) => setViewing(fromSaved(detail)))
+                      .catch(() => useStore.getState().toast("Couldn't open that run.", "error"))
+                  }
+                >
+                  <span className="run-task">{run.task}</span>
+                  <span className="run-sub">
+                    {run.step_count} steps
+                    {run.meta?.latency_ms ? `, ${seconds(run.meta.latency_ms)}` : ""}, {relativeTime(run.created_at)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {viewing && (
+          <button type="button" className="link-button" onClick={() => setViewing(null)}>
+            Back to the current run
+          </button>
+        )}
+      </Card>
     </PageShell>
   );
 }

@@ -13,6 +13,7 @@ Routes
   POST   /api/runs/{id}/confirm    approve or refuse an action the agent is waiting on
   GET    /api/memories (+ POST, DELETE)   what Aura remembers about this browser
   GET    /api/tools/{name}         run one read-only tool directly (powers the feature pages)
+  GET    /api/github/activity      a year of someone's commits by day (the GitHub page's skyline)
 """
 from __future__ import annotations
 
@@ -48,6 +49,7 @@ from .llm.demo import DemoProvider, route as keyword_route
 from .ratelimit import RateLimiter
 from .schemas import ChatRequest, ConfirmRequest, MemoryIn
 from .tools.geo import geocode
+from .tools.github import commit_calendar
 from .tools.base import ToolContext, ToolError, UserPrefs
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -554,6 +556,13 @@ def create_app(
             return await geocode(tool_context(request), q)
         except ToolError as error:
             raise HTTPException(404, error.message) from error
+
+    @app.get("/api/github/activity")
+    async def github_activity(request: Request, username: str = Query(min_length=1, max_length=40)) -> dict[str, Any]:
+        try:
+            return await commit_calendar(tool_context(request), username)
+        except ToolError as error:
+            raise HTTPException(502 if error.status else 400, error.message) from error
 
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
